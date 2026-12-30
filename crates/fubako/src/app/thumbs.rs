@@ -289,10 +289,7 @@ impl App {
         if !self.settings.thumbnails {
             return Task::none();
         }
-        let is_shown = |tab: &&super::tab::Tab| {
-            tab.id == self.tabs[self.current].id || Some(tab.id) == self.other
-        };
-        let shown: Vec<_> = self.tabs.iter().filter(is_shown).collect();
+        let shown: Vec<_> = super::panes::shown(&self.tabs, self.current, self.other).collect();
         let side = shown.iter().map(|tab| tab.folder.geometry().icon);
         let side = side.fold(0.0, f32::max);
         let in_sight = shown.iter().flat_map(|tab| {

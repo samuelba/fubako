@@ -161,6 +161,11 @@ impl App {
             bookmarked: self.is_bookmarked(subject),
             results: tab.folder.results,
             across: self.other.map(|_| self.across().is_some()),
+            synced: match selection.as_slice() {
+                [only] => self.synced(only.destination()),
+                _ => self.synced(here),
+            },
+            sync_page: self.has_sync_page(),
         };
         let (items, lookup) = if selection.is_empty() {
             let items = contents::for_folder(&facts, tab.folder.is_empty());

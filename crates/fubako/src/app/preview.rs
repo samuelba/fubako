@@ -306,6 +306,21 @@ async fn servers_and_devices_draw_in_both_schemes() {
 }
 
 #[tokio::test]
+async fn sync_badges_draw_in_both_schemes() {
+    use super::sync::tests::syncing;
+    for (palette, scheme) in [(Palette::DARK, "dark"), (Palette::LIGHT, "light")] {
+        let mut app = syncing(palette);
+        app.tab_mut().folder.pick(3, Pick::Only);
+        render(&app, &format!("sync-grid-{scheme}"));
+        let _ = app.command(Command::Show(Mode::List));
+        app.tab_mut().folder.clear_selection();
+        render(&app, &format!("sync-list-{scheme}"));
+        open_menu(&mut app, None, Point::new(500.0, 200.0));
+        render(&app, &format!("sync-menu-{scheme}"));
+    }
+}
+
+#[tokio::test]
 async fn two_panes_draw_in_both_schemes() {
     for (palette, scheme) in [(Palette::DARK, "dark"), (Palette::LIGHT, "light")] {
         let mut app = demo(palette);

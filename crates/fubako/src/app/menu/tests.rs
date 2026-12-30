@@ -140,6 +140,8 @@ fn facts<'a>(here: &'a Location, actions: &'a [Action]) -> Facts<'a> {
         bookmarked: false,
         results: false,
         across: None,
+        synced: None,
+        sync_page: false,
     }
 }
 
@@ -278,4 +280,52 @@ fn a_pointer_that_lies_there_does_not_mark_anything() {
     menu.by_key = None;
     let _ = menu.update(Event::Over(Level::Menu, 3));
     assert_eq!(menu.marked, Some(3));
+}
+
+#[test]
+fn synced_files_have_a_menu_of_their_own() {
+    use crate::app::sync::{Event as Sync, Spot, Synced, tests::folder};
+    let here = Location::local("/srv");
+    let file = entry(&here, "a.txt");
+    let spot = Spot {
+        folder: "srv".to_owned(),
+        place: "a.txt".to_owned(),
+    };
+    let mut synced = folder("srv", std::path::Path::new("/srv"));
+    synced.name = "A name that goes on for much longer than a menu is wide".to_owned();
+    let inner = |folder: &fubako_sync::Folder| {
+        let synced = Some(Synced {
+            folder,
+            spot: &spot,
+        });
+        let facts = Facts {
+            synced,
+            ..facts(&here, &[])
+        };
+        let items = contents::for_files(&[&file], &facts);
+        let mut entries = items.into_iter().filter_map(|item| match item {
+            Item::Entry(entry) => Some(entry),
+            Item::Line => None,
+        });
+        let Some(Does::Open(items)) = entries.find(|it| it.label == "Syncthing").map(|it| it.does)
+        else {
+            panic!("no submenu");
+        };
+        items
+    };
+    let running = inner(&synced);
+    assert_eq!(
+        labels(&running),
+        ["Look for Changes", "Pause “A name that goes on for …”"]
+    );
+    synced.status = Some(fubako_sync::Status::Paused);
+    let paused = inner(&synced);
+    assert_eq!(labels(&paused), ["Resume “A name that goes on for …”"]);
+    let resume = paused.iter().filter_map(Item::entry).nth(1).unwrap();
+    assert!(matches!(
+        &resume.does,
+        Does::Send(message) if matches!(&**message, Message::Sync(Sync::Pause(id, false)) if id == "srv")
+    ));
+    let none = contents::for_files(&[&file], &facts(&here, &[]));
+    assert!(!labels(&none).contains(&"Syncthing"));
 }

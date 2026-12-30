@@ -25,6 +25,16 @@ fn share(wanted: f32, width: f32) -> f32 {
     wanted.clamp(least, 1.0 - least)
 }
 
+/// Those of the `tabs` that are on screen: the current one, and the one in the `other` pane.
+pub(super) fn shown(
+    tabs: &[Tab],
+    current: usize,
+    other: Option<tab::Id>,
+) -> impl Iterator<Item = &Tab> {
+    let is_shown = move |(index, tab): &(usize, &Tab)| *index == current || Some(tab.id) == other;
+    tabs.iter().enumerate().filter(is_shown).map(|(_, tab)| tab)
+}
+
 impl App {
     /// The tab shown in the pane not in use, if there are two.
     pub(super) fn other_tab(&self) -> Option<&Tab> {

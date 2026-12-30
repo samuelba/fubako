@@ -31,6 +31,7 @@ mod search;
 mod sidebar;
 mod splitter;
 mod style;
+mod sync;
 mod tab;
 mod tabs;
 mod thumbs;
@@ -239,6 +240,7 @@ pub enum Message {
     /// Something with this name was started, or was not.
     Launched(String, Result<(), String>),
     Thumbs(thumbs::Event),
+    Sync(sync::Event),
     /// What is in the file the preview turned to with this number.
     Glanced(u64, glance::Content),
     /// The border of the preview is dragged to this place in the window.
@@ -298,6 +300,7 @@ pub struct App {
     connected: connect::Id,
     home: Location,
     thumbs: Thumbs,
+    sync: sync::Sync,
     glance: Glance,
     /// The pictures of the user's own folders.
     special: HashMap<Location, Art>,
@@ -389,6 +392,7 @@ impl App {
             connections: Vec::new(),
             connected: 0,
             thumbs: Thumbs::default(),
+            sync: sync::Sync::default(),
             glance: Glance::default(),
             special: special_folders(),
             toast: None,
@@ -471,9 +475,14 @@ impl App {
         self.theme = style::theme(self.palette);
     }
 
-    #[allow(clippy::unused_self)] // iced asks the app
     fn subscription(&self) -> Subscription<Message> {
+        let sync = if self.settings.sync {
+            Subscription::run(sync::news).map(Message::Sync)
+        } else {
+            Subscription::none()
+        };
         Subscription::batch([
+            sync,
             Subscription::run(appearance::changes).map(Message::SystemScheme),
             Subscription::run(bookmark_changes).map(Message::Bookmarks),
             Subscription::run(device_changes).map(Message::Devices),
@@ -502,6 +511,7 @@ impl App {
                 self.thumbs.update(event);
                 Task::none()
             }
+            Message::Sync(event) => self.update_sync(event),
             Message::Glanced(number, content) => {
                 self.glance_found(number, content);
                 Task::none()
@@ -536,7 +546,12 @@ impl App {
             message => self.take_in(message),
         };
         self.drop_connections();
-        let task = Task::batch([task, self.fetch_thumbs(), self.follow_selection()]);
+        let task = Task::batch([
+            task,
+            self.fetch_thumbs(),
+            self.fetch_sync(),
+            self.follow_selection(),
+        ]);
         let now = self.locked();
         if let Some((_, field)) = now.as_ref().filter(|now| Some(*now) != before.as_ref()) {
             // The field is on top now, perhaps after another dialog was closed.

@@ -270,6 +270,10 @@ impl App {
             move |event| Message::Files(id, event),
         )
         .pictured(|entry| self.thumb(entry), self.thumbs.scale)
+        .marked(|entry| {
+            let status = self.sync_status(entry)?;
+            Some(super::sync::look(status, self.palette))
+        })
         .focused(in_use && self.path.is_none())
         .dimmed(!in_use);
         let files = match &self.drag {
@@ -518,6 +522,9 @@ impl App {
         ]
         .spacing(space::S)
         .align_y(Alignment::Center);
+        if let Some(note) = self.sync_note(tab) {
+            bar = bar.push(note);
+        }
         if let Some(free) = tab.free {
             bar = bar.push(words(format!("{} free", format::size(free))));
         }

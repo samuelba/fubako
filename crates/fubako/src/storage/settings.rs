@@ -30,6 +30,8 @@ pub struct Settings {
     pub pane_share: f32,
     /// Files show what is in them in place of an icon.
     pub thumbnails: bool,
+    /// Files show how they are synced.
+    pub sync: bool,
     pub typing: Typing,
     pub terminal: Terminal,
     /// The kind of archive made last.
@@ -52,6 +54,7 @@ impl Default for Settings {
             preview_width: 320.0,
             pane_share: 0.5,
             thumbnails: true,
+            sync: true,
             typing: Typing::default(),
             terminal: Terminal::default(),
             packing: Packing::default(),

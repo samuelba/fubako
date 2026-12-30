@@ -5,12 +5,15 @@
 use fubako_archive::Format;
 use fubako_core::apps::App as Program;
 use fubako_core::devices::Device;
+use fubako_core::entry::plain;
 use fubako_core::sort::{Sort, SortBy};
 use fubako_core::templates::Template;
 use fubako_core::{Entry as File, Location};
+use fubako_sync::Status;
 use fubako_ui::icon::Icon;
 
 use super::super::keys::Command;
+use super::super::sync::{Event as Sync, Synced};
 use super::super::{Message, sidebar};
 use super::{Does, Entry, Item};
 use crate::storage::settings::{Action, For};
@@ -48,6 +51,10 @@ pub struct Facts<'a> {
     pub results: bool,
     /// Whether files can go to the other pane, if there is one.
     pub across: Option<bool>,
+    /// Where the only file selected, or else the folder, is synced.
+    pub synced: Option<Synced<'a>>,
+    /// The program that syncs has a page to open.
+    pub sync_page: bool,
 }
 
 /// Entries in groups with lines between them.
@@ -220,6 +227,7 @@ pub fn for_files(files: &[&File], facts: &Facts<'_>) -> Vec<Item> {
             ),
         ])
         .with(actions(facts, |action| action.fits(files)))
+        .with([facts.synced.map(|synced| syncing(synced, facts.sync_page))])
         .with([
             folder.map(|folder| bookmark(facts, folder.destination())),
             has(
@@ -344,6 +352,7 @@ pub fn for_folder(facts: &Facts<'_>, is_empty: bool) -> Vec<Item> {
         .with(actions(facts, |action| {
             real && action.shown_for == For::Background
         }))
+        .with([facts.synced.map(|synced| syncing(synced, facts.sync_page))])
         .with([
             has(real, bookmark(facts, facts.here)),
             has(
@@ -352,6 +361,33 @@ pub fn for_folder(facts: &Facts<'_>, is_empty: bool) -> Vec<Item> {
             ),
         ])
         .0
+}
+
+/// What can be done with the synced folder that the files are in.
+fn syncing(Synced { folder, spot }: Synced<'_>, has_page: bool) -> Entry {
+    const LONGEST: usize = 24;
+    let paused = folder.status == Some(Status::Paused);
+    let mut name = plain(&folder.name).into_owned();
+    if let Some((end, _)) = name.char_indices().nth(LONGEST) {
+        name.truncate(end);
+        name.push('…');
+    }
+    let (icon, verb) = if paused {
+        (Icon::Play, "Resume")
+    } else {
+        (Icon::Pause, "Pause")
+    };
+    let scan = Message::Sync(Sync::Rescan(spot.clone()));
+    let pause = Message::Sync(Sync::Pause(folder.id.clone(), !paused));
+    let items = Groups::default()
+        .with([
+            Some(sends(Icon::Refresh, "Look for Changes", scan).when(!paused)),
+            Some(sends(icon, &format!("{verb} “{name}”"), pause)),
+        ])
+        .with([Some(
+            sends(Icon::Globe, "Open Syncthing", Message::Sync(Sync::Page)).when(has_page),
+        )]);
+    entry(Icon::Sync, "Syncthing", Does::Open(items.0))
 }
 
 fn views(facts: &Facts<'_>) -> Vec<Item> {

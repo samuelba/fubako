@@ -75,6 +75,7 @@ impl<Message> std::fmt::Debug for Files<'_, Message> {
 }
 
 type Pictures<'a> = Box<dyn Fn(&Entry) -> Option<&'a Thumb> + 'a>;
+type Badges<'a> = Box<dyn Fn(&Entry) -> Option<(Icon, Color)> + 'a>;
 
 pub struct Files<'a, Message> {
     folder: &'a Folder,
@@ -92,6 +93,8 @@ pub struct Files<'a, Message> {
     art: Box<dyn Fn(&Entry) -> Art + 'a>,
     /// The picture of a file, in place of its icon.
     thumb: Pictures<'a>,
+    /// What the corner of an icon tells about the file.
+    badge: Badges<'a>,
     /// The pixels to a unit of the window.
     scale: f32,
     on_event: Box<dyn Fn(Event) -> Message + 'a>,
@@ -115,6 +118,7 @@ impl<'a, Message> Files<'a, Message> {
             cut,
             art: Box::new(art),
             thumb: Box::new(|_| None),
+            badge: Box::new(|_| None),
             scale: 1.0,
             on_event: Box::new(on_event),
         }
@@ -133,6 +137,14 @@ impl<'a, Message> Files<'a, Message> {
         Self {
             thumb: Box::new(thumb),
             scale,
+            ..self
+        }
+    }
+
+    /// With a badge on the files that `badge` has one for.
+    pub fn marked(self, badge: impl Fn(&Entry) -> Option<(Icon, Color)> + 'a) -> Self {
+        Self {
+            badge: Box::new(badge),
             ..self
         }
     }
@@ -490,6 +502,26 @@ impl<Message> Files<'_, Message> {
         });
     }
 
+    /// The badge in the lower left corner of an icon.
+    fn draw_badge(&self, renderer: &mut Renderer, scene: &Scene<'_>, position: usize) {
+        let entry = self.folder.entry(position);
+        let Some((badge, color)) = (self.badge)(entry) else {
+            return;
+        };
+        let icon = scene.geometry.icon_place(position) + scene.shift;
+        let icon = (self.thumb)(entry).map_or(icon, |thumb| thumb.place(icon, self.scale));
+        let side = (icon.width.max(icon.height) * 0.3).clamp(11.0, 26.0);
+        // On a small icon it would hide too much.
+        let out = (side - icon.width * 0.3).max(0.0) / 2.0;
+        let corner = Point::new(icon.x - out, icon.y + icon.height - side + out);
+        let place = Rectangle::new(corner, Size::new(side, side));
+        let ground = self.palette.background;
+        fill_quad(renderer, place.expand(1.0), round(), ground);
+        fill_quad(renderer, place, round(), color);
+        let badge = Svg::new(badge.handle()).color(ground);
+        renderer.draw_svg(badge, place.shrink(side * 0.14), scene.view);
+    }
+
     fn draw_details(
         &self,
         renderer: &mut Renderer,
@@ -572,6 +604,9 @@ impl<Message> Files<'_, Message> {
             fill_quad(renderer, bounds, border, ground);
             self.draw_icon(renderer, scene, entry, position);
             draw(renderer, MOST_LINES, palette.text);
+        });
+        renderer.with_layer(scene.view, |renderer| {
+            self.draw_badge(renderer, scene, position);
         });
     }
 
@@ -828,6 +863,12 @@ impl<Message> Widget<Message, Theme, Renderer> for Files<'_, Message> {
         renderer.with_layer(clip, |renderer| {
             for position in visible.clone() {
                 self.draw_file(renderer, &scene, position, hovered == Some(position));
+            }
+        });
+        // Pictures are drawn over all colored grounds of their layer.
+        renderer.with_layer(clip, |renderer| {
+            for position in visible.clone() {
+                self.draw_badge(renderer, &scene, position);
             }
         });
         if self.folder.view.mode == Mode::Grid {
