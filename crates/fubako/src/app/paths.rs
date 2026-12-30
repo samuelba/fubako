@@ -25,7 +25,12 @@ impl App {
             return self.dialog_key(key);
         }
         if *key == keyboard::Key::Named(Named::Escape) {
-            self.renaming = None;
+            if self.renaming.take().is_some() {
+                return Task::none();
+            }
+            if self.path.is_none() && self.tab().search().is_some() {
+                return self.end_search();
+            }
         }
         let Some(path) = &mut self.path else {
             return Task::none();

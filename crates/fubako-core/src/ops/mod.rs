@@ -47,6 +47,8 @@ pub enum Request {
         file: Location,
         name: String,
     },
+    /// Gives many files other names, which may be those that others of them had.
+    RenameAll(Vec<(Location, String)>),
     CreateFolder {
         parent: Location,
         name: String,
@@ -249,6 +251,7 @@ impl<'a> Work<'a> {
             Request::Duplicate(files) => self.duplicate_all(&files),
             Request::Link { files, into } => self.link_all(&files, &into),
             Request::Rename { file, name } => self.rename(&file, &name),
+            Request::RenameAll(files) => self.rename_all(files),
             Request::CreateFolder { parent, name } => self.create_folder(&parent, &name),
             Request::CreateFile {
                 parent,

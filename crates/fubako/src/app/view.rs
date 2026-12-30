@@ -1,13 +1,12 @@
 //! How the window is laid out.
 
 use fubako_core::entry::plain;
-use fubako_core::{Entry, Error, Kind, Location, mount};
+use fubako_core::{Entry, Error, Kind, Location};
 use fubako_ui::art::Art;
 use fubako_ui::icon::Icon;
 use fubako_ui::{radius, space, widget};
 use iced::widget::{
-    Row, button, column, container, mouse_area, responsive, row, space as gap, stack, text,
-    text_input,
+    Row, button, column, container, responsive, row, space as gap, stack, text, text_input,
 };
 use iced::{Alignment, Background, Border, Element, Length, Padding};
 
@@ -15,18 +14,40 @@ use super::dragging::{Dragging, Zone};
 use super::files::{self, Files};
 use super::folder::State;
 use super::keys::Command;
+use super::splitter::{self, Colors};
 use super::tab::Tab;
-use super::{App, Message, changes, columns, drops, format, pathbar, sidebar, style};
+use super::{App, Message, changes, columns, drops, format, pathbar, search, sidebar, style};
 use crate::storage::views::{GRID_ICONS, LIST_ICONS, Mode};
 
-/// Windows narrower than this have no room for the sidebar.
-const ROOM_FOR_SIDEBAR: f32 = 700.0;
+/// With less than this beside the preview there is no room for the sidebar.
+const ROOM_FOR_SIDEBAR: f32 = 560.0;
+/// How much more it has to be with a second pane.
+const ROOM_FOR_PANE: f32 = 260.0;
 
 impl App {
     pub fn view(&self) -> Element<'_, Message> {
         let body = responsive(move |size| {
-            let folder = self.folder_area();
-            if self.settings.sidebar && size.width >= ROOM_FOR_SIDEBAR {
+            let mut room = size.width;
+            if self.settings.preview {
+                room -= self.glance_width(size.width);
+            }
+            let sidebar = self.settings.sidebar && room >= self.room_for_sidebar();
+            let left = if sidebar { sidebar::WIDTH } else { 0.0 };
+            let mut folder = self.folder_area(left, room - left);
+            if self.settings.preview {
+                let width = self.glance_width(size.width);
+                let border = splitter::splitter(
+                    Colors {
+                        line: self.palette.border,
+                        held: self.palette.accent,
+                        ground: self.palette.surface[0],
+                    },
+                    Message::GlanceResized,
+                    Message::GlanceSettled,
+                );
+                folder = row![folder, border, self.glance(width - splitter::WIDTH)].into();
+            }
+            if sidebar {
                 let zone = self.drag.as_ref().and_then(Dragging::zone);
                 let drop = sidebar::Drop {
                     dragging: self.drag.is_some(),
@@ -77,8 +98,17 @@ impl App {
         drops::pasting(window, self.device.as_ref())
     }
 
+    /// The least room for the sidebar and the files.
+    fn room_for_sidebar(&self) -> f32 {
+        if self.other.is_some() {
+            ROOM_FOR_SIDEBAR + ROOM_FOR_PANE
+        } else {
+            ROOM_FOR_SIDEBAR
+        }
+    }
+
     /// A line between two parts of the window.
-    fn line(&self) -> Element<'_, Message> {
+    pub(super) fn line(&self) -> Element<'_, Message> {
         let color = self.palette.border;
         container(gap().height(1))
             .width(Length::Fill)
@@ -104,6 +134,12 @@ impl App {
         let tab = self.tab();
         let mode = tab.folder.view.mode;
         let up = tab.location().parent().is_some();
+        let searching = tab.search().is_some();
+        let search = if searching {
+            Message::SearchEnds
+        } else {
+            Message::Command(Command::Search)
+        };
         let when = |possible: bool, command| possible.then_some(command);
         let button = |icon, label, command| self.command_button(icon, label, false, command);
         row![
@@ -116,7 +152,7 @@ impl App {
             button(
                 Icon::Back,
                 "Back (Alt+Left)",
-                when(tab.can_go_back(), Command::Back)
+                when(tab.can_go_back() || searching, Command::Back)
             ),
             button(
                 Icon::Forward,
@@ -125,6 +161,13 @@ impl App {
             ),
             button(Icon::Up, "Up (Alt+Up)", when(up, Command::Up)),
             self.path_bar(),
+            widget::icon_button(
+                Icon::Search,
+                "Search (Ctrl+F)",
+                self.palette,
+                searching,
+                Some(search)
+            ),
             self.command_button(
                 Icon::Grid,
                 "Icons (Ctrl+1)",
@@ -136,6 +179,12 @@ impl App {
                 "List (Ctrl+2)",
                 mode == Mode::List,
                 Some(Command::Show(Mode::List))
+            ),
+            self.command_button(
+                Icon::Preview,
+                "Preview (Space)",
+                self.settings.preview,
+                Some(Command::TogglePreview)
             ),
         ]
         .spacing(space::XS)
@@ -149,6 +198,9 @@ impl App {
             return pathbar::field(path, self.palette, Message::Path, Message::PathDone);
         }
         let tab = self.tab();
+        if let Some(search) = tab.search() {
+            return self.search_field(search);
+        }
         let bar = responsive(move |size| {
             pathbar::buttons(
                 pathbar::crumbs(&tab.trail, tab.location(), &self.home),
@@ -172,85 +224,14 @@ impl App {
         let place = Padding {
             top: space::S + pathbar::HEIGHT + 4.0,
             left: space::S + buttons(4.0),
-            right: space::S + buttons(2.0),
+            right: space::S + buttons(4.0),
             bottom: 0.0,
         };
         Some(container(offers).padding(place).into())
     }
 
-    fn tab_strip(&self) -> Element<'_, Message> {
-        let palette = self.palette;
-        let tabs = self.tabs.iter().enumerate().map(|(index, tab)| {
-            let shown = index == self.current;
-            let color = if shown { palette.text } else { palette.muted };
-            let name = self.name_of(tab.location());
-            let color = widget::distinct(color, &name);
-            let name = text(name)
-                .size(13)
-                .color(color)
-                .wrapping(text::Wrapping::None);
-            let close = widget::small_icon_button(
-                Icon::Close,
-                "Close (Ctrl+W)",
-                palette,
-                Some(Message::CloseTab(tab.id)),
-            );
-            let content = row![container(name).clip(true).width(Length::Fill), close]
-                .spacing(space::XS)
-                .align_y(Alignment::Center);
-            let tab_button = button(content)
-                .padding(Padding {
-                    left: space::M,
-                    right: space::XS,
-                    top: 3.0,
-                    bottom: 3.0,
-                })
-                .width(Length::Fill)
-                .style(widget::ghost(palette, shown.then_some(palette.surface[2])))
-                .on_press(Message::ShowTab(tab.id));
-            let slot = container(tab_button).max_width(240);
-            let (id, location) = (tab.id, tab.location().clone());
-            let slot = mouse_area(slot).on_middle_press(Message::CloseTab(id));
-            drops::zone(slot, self.drag.is_some(), move |over| {
-                Message::DraggedOver(Zone::Tab(id), over.then(|| location.clone()))
-            })
-        });
-        let new = widget::small_icon_button(
-            Icon::Plus,
-            "New tab (Ctrl+T)",
-            palette,
-            Some(Message::Command(Command::NewTab)),
-        );
-        Row::with_children(tabs)
-            .push(new)
-            .spacing(space::XS)
-            .padding([space::XS, space::S])
-            .align_y(Alignment::Center)
-            .into()
-    }
-
-    /// The tabs, the files of the current one, and the status bar.
-    fn folder_area(&self) -> Element<'_, Message> {
-        let tab = self.tab();
-        let list = tab.folder.view.mode == Mode::List;
-        let mut area = column![];
-        if self.tabs.len() > 1 {
-            area = area.push(self.tab_strip()).push(self.line());
-        }
-        if let Some(user) = mount::as_user(tab.location()) {
-            area = area.push(self.root_banner(user)).push(self.line());
-        }
-        if list && !tab.folder.is_empty() {
-            area = area.push(self.list_header(tab)).push(self.line());
-        }
-        area.push(self.files(tab))
-            .push(self.line())
-            .push(self.status_bar(tab))
-            .into()
-    }
-
     /// A warning that everything can be changed here, with a way out of it to `user`.
-    fn root_banner(&self, user: Location) -> Element<'_, Message> {
+    pub(super) fn root_banner(&self, user: Location) -> Element<'_, Message> {
         let palette = self.palette;
         let words = "You are here as root. A mistake can damage the system.";
         let leave = button(text("Leave").size(13).color(palette.text))
@@ -273,7 +254,7 @@ impl App {
             .into()
     }
 
-    fn files<'a>(&'a self, tab: &'a Tab) -> Element<'a, Message> {
+    pub(super) fn files<'a>(&'a self, tab: &'a Tab, in_use: bool) -> Element<'a, Message> {
         let id = tab.id;
         let files = Files::new(
             &tab.folder,
@@ -282,11 +263,13 @@ impl App {
             |entry| self.art(entry),
             move |event| Message::Files(id, event),
         )
-        .focused(self.path.is_none());
+        .pictured(|entry| self.thumb(entry), self.thumbs.scale)
+        .focused(in_use && self.path.is_none())
+        .dimmed(!in_use);
         let files = match &self.drag {
             Some(drag) => {
                 let spot = match drag.zone() {
-                    Some(Zone::Files(spot)) => Some(spot),
+                    Some(Zone::Files(over, spot)) if over == id => Some(spot),
                     _ => None,
                 };
                 files.dragged(spot)
@@ -300,7 +283,7 @@ impl App {
         if let Some(note) = self.note(tab) {
             layers = layers.push(note);
         }
-        if let Some(typed) = &self.typed {
+        if let Some(typed) = self.typed.as_ref().filter(|_| in_use) {
             let found = typed.matches.len();
             let count = match found {
                 0 => "nothing here".to_owned(),
@@ -320,7 +303,7 @@ impl App {
         let folder = &tab.folder;
         let position = folder.position(&renaming.file)?;
         let geometry = folder.geometry();
-        let columns = columns::fitting(folder.size.width, folder.location.is_trash());
+        let columns = columns::of(folder, folder.size.width);
         let place = geometry.name_place(position, files::name_end(&columns));
         let grid = folder.view.mode == Mode::Grid;
         let top = if grid {
@@ -390,10 +373,27 @@ impl App {
         let palette = self.palette;
         let (icon, tone, title, more) = match &folder.state {
             State::Loading if !tab.slow => return None,
-            State::Loading => (Icon::Waiting, palette.muted, "Loading…".to_owned(), None),
+            State::Loading => {
+                let words = if folder.results {
+                    "Searching…"
+                } else {
+                    "Loading…"
+                };
+                (Icon::Waiting, palette.muted, words.to_owned(), None)
+            }
             State::Ready if !folder.filter().is_empty() => {
                 let title = format!("Nothing here has “{}” in its name", folder.filter());
                 (Icon::Search, palette.muted, title, None)
+            }
+            State::Ready if folder.results => {
+                let search = tab.search()?;
+                let outcome = search.outcome?;
+                let name = self.name_of(tab.location());
+                let title = format!("Nothing in “{name}” is named “{}”", search.text.trim());
+                let hidden = "Hidden files were left out (Ctrl+H includes them)".to_owned();
+                let hidden = (!folder.show_hidden).then_some(hidden);
+                let more = search::closed(outcome.closed).or(hidden);
+                (Icon::Search, palette.muted, title, more)
             }
             State::Ready => {
                 let title = if folder.location.is_trash() {
@@ -435,11 +435,10 @@ impl App {
         )
     }
 
-    fn list_header<'a>(&'a self, tab: &'a Tab) -> Element<'a, Message> {
+    pub(super) fn list_header<'a>(&'a self, tab: &'a Tab) -> Element<'a, Message> {
         let palette = self.palette;
         let sort = tab.folder.view.sort;
-        let trash = tab.location().is_trash();
-        let columns = columns::fitting(tab.folder.size.width, trash);
+        let columns = columns::of(&tab.folder, tab.folder.size.width);
         let titles = columns.into_iter().map(|(column, width)| {
             let sorted = column.sort().is_some_and(|by| by == sort.by);
             let color = if sorted { palette.text } else { palette.muted };
@@ -473,7 +472,7 @@ impl App {
             .into()
     }
 
-    fn status_bar<'a>(&'a self, tab: &'a Tab) -> Element<'a, Message> {
+    pub(super) fn status_bar<'a>(&'a self, tab: &'a Tab) -> Element<'a, Message> {
         let palette = self.palette;
         let words = |words: String| {
             let color = widget::distinct(palette.muted, &words);
@@ -556,6 +555,11 @@ impl App {
 /// What the status bar says about the files.
 fn summary(tab: &Tab) -> String {
     let folder = &tab.folder;
+    if let Some(search) = tab.search().filter(|_| folder.results)
+        && folder.selected_count() == 0
+    {
+        return search::summary(tab, search);
+    }
     if folder.state != State::Ready {
         return String::new();
     }

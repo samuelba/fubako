@@ -16,6 +16,8 @@ struct Script {
     asked: Vec<String>,
     /// Cancels as soon as this many bytes are copied.
     cancel_at: Option<(u64, gio::Cancellable)>,
+    /// Cancels as soon as this many files are done.
+    cancel_after: Option<(u64, gio::Cancellable)>,
     last: Progress,
 }
 
@@ -23,6 +25,11 @@ impl Dialog for Script {
     fn progress(&mut self, progress: &Progress) {
         if let Some((bytes, cancellable)) = &self.cancel_at
             && progress.bytes >= *bytes
+        {
+            cancellable.cancel();
+        }
+        if let Some((files, cancellable)) = &self.cancel_after
+            && progress.files >= *files
         {
             cancellable.cancel();
         }
@@ -451,6 +458,92 @@ fn renaming_never_takes_the_place_of_another_file() {
     assert_eq!(seen(folder.path()), ["b=b", "c=a"]);
     smoothly(Request::Revert(done.change.unwrap()));
     assert_eq!(seen(folder.path()), ["a=a", "b=b"]);
+}
+
+fn renaming(folder: &TempDir, pairs: &[(&str, &str)]) -> Request {
+    let pairs = pairs
+        .iter()
+        .map(|(old, new)| (at(folder, old), (*new).to_owned()));
+    Request::RenameAll(pairs.collect())
+}
+
+#[test]
+fn many_files_can_take_each_others_names() {
+    let folder = tree(&["1", "2", "3", "a", "b", "c", "x"]);
+    let old = seen(folder.path());
+    let pairs = [
+        ("1", "2"),
+        ("2", "3"),
+        ("3", "4"),
+        ("a", "b"),
+        ("b", "c"),
+        ("c", "a"),
+        ("x", "x"),
+    ];
+    let done = smoothly(renaming(&folder, &pairs));
+    let new = ["2=1", "3=2", "4=3", "a=c", "b=a", "c=b", "x=x"];
+    assert_eq!(seen(folder.path()), new);
+    let mut selected: Vec<String> = done.select.iter().map(Location::label).collect();
+    selected.sort();
+    assert_eq!(selected, ["2", "3", "4", "a", "b", "c"]);
+    let undone = smoothly(Request::Revert(done.change.unwrap()));
+    assert_eq!(seen(folder.path()), old);
+    smoothly(Request::Revert(undone.change.unwrap()));
+    assert_eq!(seen(folder.path()), new, "and done again");
+}
+
+#[test]
+fn renaming_many_files_replaces_none_of_the_others() {
+    let folder = tree(&["a", "b", "there"]);
+    let mut script = Script::default();
+    let pairs = [("a", "there"), ("b", "a")];
+    let done = carry_out(renaming(&folder, &pairs), &mut script);
+    assert_eq!(done.skipped, 2, "what waited for it stays too");
+    assert_eq!(seen(folder.path()), ["a=a", "b=b", "there=there"]);
+}
+
+#[test]
+fn a_long_row_of_names_is_done_at_once() {
+    let names: Vec<String> = (0..3000).map(|number| number.to_string()).collect();
+    let folder = tree(&names.iter().map(String::as_str).collect::<Vec<_>>());
+    let pairs =
+        (0..3000).map(|number: u32| (at(&folder, &number.to_string()), (number + 1).to_string()));
+    let done = smoothly(Request::RenameAll(pairs.collect()));
+    assert_eq!(done.select.len(), 3000);
+    let last = std::fs::read_to_string(folder.path().join("3000")).unwrap();
+    assert_eq!(last, "2999");
+}
+
+#[test]
+fn a_circle_that_is_cancelled_leaves_the_names_as_they_were() {
+    let folder = tree(&["a", "b", "c", "x"]);
+    let old = seen(folder.path());
+    let circle = [("a", "b"), ("b", "c"), ("c", "a")];
+    for files in 1..3 {
+        let cancellable = gio::Cancellable::new();
+        let mut script = Script {
+            cancel_after: Some((files, cancellable.clone())),
+            ..Script::default()
+        };
+        let done = run(renaming(&folder, &circle), &mut script, &cancellable);
+        assert!(done.cancelled);
+        assert_eq!(done.change, None);
+        assert_eq!(seen(folder.path()), old);
+    }
+}
+
+#[test]
+fn a_circle_with_a_file_that_is_gone_leaves_the_names_as_they_were() {
+    let folder = tree(&["a", "b", "x"]);
+    let old = seen(folder.path());
+    let mut script = Script::default();
+    let pairs = [("a", "b"), ("b", "gone"), ("gone", "a"), ("x", "y")];
+    let done = carry_out(renaming(&folder, &pairs), &mut script);
+    assert_eq!(script.asked.len(), 1);
+    assert_eq!(done.skipped, 1);
+    assert_eq!(done.select, [at(&folder, "y")]);
+    smoothly(Request::Revert(done.change.unwrap()));
+    assert_eq!(seen(folder.path()), old);
 }
 
 #[test]

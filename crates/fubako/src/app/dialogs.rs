@@ -5,22 +5,41 @@ use fubako_core::ops::{Choice, Conflict, Remedy, Trouble};
 use fubako_core::{Entry, Location};
 use fubako_ui::icon::Icon;
 use fubako_ui::{Palette, space, widget};
-use iced::widget::{
-    Column, Row, checkbox, column, container, opaque, progress_bar, row, scrollable, space as gap,
-    svg, text,
+use iced::advanced::widget::operate;
+use iced::advanced::widget::operation::{
+    self,
+    focusable::{focus_next, focus_previous},
 };
-use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
+use iced::widget::{
+    Column, Id, Row, checkbox, column, container, opaque, progress_bar, row, scrollable,
+    space as gap, svg, text,
+};
+use iced::{Alignment, Background, Border, Color, Element, Length, Padding, Task};
 
 use super::archives::Secret;
 use super::changes::Confirm;
 use super::jobs::{self, Job, Question};
-use super::prompt::compress;
+use super::prompt::{Prompt, compress};
 use super::{App, Message, format, style};
 
 const WIDTH: f32 = 460.0;
+const WIDE: f32 = 640.0;
 const PANEL_WIDTH: f32 = 340.0;
 /// The most operations shown at once.
 const MOST_JOBS: usize = 3;
+
+fn card() -> Id {
+    Id::new("dialog")
+}
+
+/// Goes to the next text field of the dialog, or to the one before. Those below it stay out of it.
+pub(super) fn next_field(back: bool) -> Task<Message> {
+    if back {
+        operate(operation::scope(card(), focus_previous()))
+    } else {
+        operate(operation::scope(card(), focus_next()))
+    }
+}
 
 impl App {
     /// The dialog that must be answered before anything else.
@@ -46,6 +65,11 @@ impl App {
                 } => password_for(job.id, archive, *wrong, typed, *shown, palette),
             }
         };
+        let width = match &self.prompt {
+            // Two names stand beside each other.
+            Some(Prompt::Rename(_)) if self.confirm.is_none() => WIDE,
+            _ => WIDTH,
+        };
         // It scrolls in a window that is too small for it.
         let content = scrollable(container(content).padding(space::XL))
             .direction(scrollable::Direction::Vertical(
@@ -53,7 +77,8 @@ impl App {
             ))
             .style(style::scroller(palette));
         let card = container(content)
-            .max_width(WIDTH)
+            .id(card())
+            .max_width(width)
             .style(widget::floating(palette));
         let over = container(card)
             .center(Length::Fill)

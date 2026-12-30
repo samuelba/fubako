@@ -1,5 +1,7 @@
 //! A tab: a folder, the way it was reached, and how it is kept up to date.
 
+mod search;
+
 use std::time::{Duration, Instant};
 
 use fubako_core::watch::Watch;
@@ -10,6 +12,10 @@ use iced::Task;
 use super::folder::{Folder, State};
 use crate::storage::views::View;
 use crate::work;
+
+#[cfg(test)]
+pub use search::Event as Found;
+pub use search::Search;
 
 pub type Id = u64;
 
@@ -29,6 +35,7 @@ pub enum Event {
     Changed,
     /// The pause after a change is over.
     Reload,
+    Search(search::Event),
 }
 
 /// An event of the load with this number; those of earlier loads are dropped.
@@ -40,6 +47,8 @@ struct Visit {
     location: Location,
     scroll: f32,
     selected: Vec<Location>,
+    /// What was looked for in it.
+    search: Option<String>,
 }
 
 /// How a tab gets to a folder.
@@ -60,6 +69,8 @@ struct Load {
 
 pub struct Tab {
     pub id: Id,
+    /// It is in the right one of two panes.
+    pub right: bool,
     pub folder: Folder,
     /// The deepest folder visited below this one, which the path bar goes on showing.
     pub trail: Location,
@@ -76,6 +87,7 @@ pub struct Tab {
     watch: Option<(Watch, iced::task::Handle)>,
     /// Where to scroll once the folder is listed.
     scroll: Option<f32>,
+    search: Option<Search>,
 }
 
 impl std::fmt::Debug for Tab {
@@ -97,6 +109,7 @@ impl Tab {
     pub fn new(id: Id, location: Location, view: View, show_hidden: bool) -> Self {
         Self {
             id,
+            right: false,
             trail: location.clone(),
             folder: Folder::new(location, view, show_hidden),
             slow: false,
@@ -109,6 +122,7 @@ impl Tab {
             reload_due: false,
             watch: None,
             scroll: None,
+            search: None,
         }
     }
 
@@ -141,15 +155,13 @@ impl Tab {
 
     /// Goes to `location`, which for `Back` and `Forward` is what [`Self::next`] says.
     pub fn go(&mut self, location: Location, way: Way, view: View) -> Task<Numbered> {
+        self.stop();
+        let search = self.search.take().filter(|_| self.folder.results);
         let left = Visit {
             location: self.folder.location.clone(),
             scroll: self.folder.scroll,
-            selected: self
-                .folder
-                .selection()
-                .into_iter()
-                .map(|entry| entry.location.clone())
-                .collect(),
+            selected: self.selected(),
+            search: search.map(|search| search.text),
         };
         let came_from = left.location.clone();
         let visit = match way {
@@ -173,12 +185,22 @@ impl Tab {
         let size = self.folder.size;
         self.folder = Folder::new(location, view, self.folder.show_hidden);
         self.folder.size = size;
+        self.search = visit
+            .as_ref()
+            .and_then(|visit| Some(Search::new(visit.search.clone()?, view)));
+        if self.search.is_some() {
+            self.folder = self.folder.for_results();
+        }
         self.scroll = visit.as_ref().map(|visit| visit.scroll);
         let selected = visit.map(|visit| visit.selected).unwrap_or_default();
         if !selected.is_empty() {
             self.folder.await_files(selected);
         } else if let Some(child) = child_towards(&self.folder.location, &came_from) {
             self.folder.await_files(vec![child]);
+        }
+        if self.search.is_some() {
+            self.free = None;
+            return self.search_now();
         }
         self.open()
     }
@@ -209,6 +231,9 @@ impl Tab {
         if let Some((_, handle)) = self.watch.take() {
             handle.abort();
         }
+        if let Some(search) = &self.search {
+            search.cancel();
+        }
     }
 
     /// Lists the folder. One that is not mounted is only mounted if it `may_ask` for a password.
@@ -220,7 +245,7 @@ impl Tab {
             stale: false,
         });
         let generation = self.generation;
-        let (listed, asked) = (self.location().clone(), self.location().clone());
+        let listed = self.location().clone();
         let listing = work::run(move || {
             if may_ask {
                 list_mounted(&listed, &cancellable)
@@ -228,15 +253,21 @@ impl Tab {
                 list::list(&listed, &cancellable)
             }
         });
-        let free = work::run(move || list::free_space(&asked));
         Task::batch([
             Task::perform(listing, move |listed| {
                 let broken = || Error::Other("The folder could not be read".to_owned());
                 let listed = listed.unwrap_or_else(|| Err(broken()));
                 (generation, Event::Listed(listed))
             }),
-            Task::perform(free, move |free| (generation, Event::Free(free.flatten()))),
+            self.find_free(),
         ])
+    }
+
+    /// Finds out how much space is left.
+    fn find_free(&self) -> Task<Numbered> {
+        let (generation, asked) = (self.generation, self.location().clone());
+        let free = work::run(move || list::free_space(&asked));
+        Task::perform(free, move |free| (generation, Event::Free(free.flatten())))
     }
 
     /// Lists the folder again because the user wants it, once a listing under way is done.
@@ -250,6 +281,13 @@ impl Tab {
     }
 
     fn load_again(&mut self, may_ask: bool) -> Task<Numbered> {
+        if self.folder.results {
+            return if may_ask {
+                self.search_now()
+            } else {
+                self.look_again()
+            };
+        }
         if let Some(load) = &mut self.load {
             load.stale = true;
             return Task::none();
@@ -265,7 +303,11 @@ impl Tab {
         match event {
             Event::Listed(listed) => return self.listed(listed),
             Event::Free(free) => self.free = free,
-            Event::Slow => self.slow = self.folder.state == State::Loading,
+            Event::Slow => {
+                self.freshen();
+                self.slow = self.folder.state == State::Loading;
+            }
+            Event::Search(event) => return Ok(self.searched(event)),
             Event::Changed if !self.reload_due => {
                 self.reload_due = true;
                 // A large folder that keeps changing is not listed all the time.

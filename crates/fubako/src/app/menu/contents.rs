@@ -31,6 +31,7 @@ pub enum Root {
 }
 
 /// What the entries depend on beside the files.
+#[allow(clippy::struct_excessive_bools)] // none follows from another
 #[derive(Debug, Clone, Copy)]
 pub struct Facts<'a> {
     pub here: &'a Location,
@@ -42,6 +43,10 @@ pub struct Facts<'a> {
     pub show_hidden: bool,
     /// Whether what was clicked is bookmarked.
     pub bookmarked: bool,
+    /// The files were found below the folder.
+    pub results: bool,
+    /// Whether files can go to the other pane, if there is one.
+    pub across: Option<bool>,
 }
 
 /// Entries in groups with lines between them.
@@ -154,7 +159,7 @@ pub fn for_files(files: &[&File], facts: &Facts<'_>) -> Vec<Item> {
     let into = folder.map(|folder| folder.destination().clone());
 
     Groups::default()
-        .with(opening(files, listed))
+        .with(opening(files, listed || facts.results))
         .with([
             folder.map(|folder| terminal(folder.destination())),
             folder.and_then(|_| as_root(facts)),
@@ -174,9 +179,19 @@ pub fn for_files(files: &[&File], facts: &Facts<'_>) -> Vec<Item> {
             )),
         ])
         .with([
+            facts.across.map(|can| {
+                let command = command(Icon::Copy, "Copy to Other Pane", "", Command::CopyAcross);
+                command.when(can)
+            }),
+            facts.across.filter(|_| !listed).map(|can| {
+                let command = command(Icon::Right, "Move to Other Pane", "", Command::MoveAcross);
+                command.when(can)
+            }),
+        ])
+        .with([
             has(
                 !listed,
-                command(Icon::Edit, "Rename…", "F2", Command::Rename).when(only.is_some()),
+                command(Icon::Edit, "Rename…", "F2", Command::Rename),
             ),
             has(
                 !listed,
@@ -278,13 +293,15 @@ pub fn for_folder(facts: &Facts<'_>, is_empty: bool) -> Vec<Item> {
     let trash = facts.here.is_trash();
     let listing = matches!(facts.here.scheme(), "recent" | "network" | "computer");
     let real = !trash && !listing;
+    // What is made or put here would not be seen among files found.
+    let takes = real && !facts.results;
     let has = |present: bool, entry: Entry| present.then_some(entry);
     let has_files = |present: bool, entry: Entry| has(present, entry.when(!is_empty));
 
     Groups::default()
         .with([
             has(
-                real,
+                takes,
                 command(
                     Icon::NewFolder,
                     "New Folder",
@@ -293,7 +310,7 @@ pub fn for_folder(facts: &Facts<'_>, is_empty: bool) -> Vec<Item> {
                 ),
             ),
             has(
-                real,
+                takes,
                 entry(Icon::NewFile, NEW_FILE, Does::Open(new_files(&[]))),
             ),
             has_files(
@@ -303,7 +320,7 @@ pub fn for_folder(facts: &Facts<'_>, is_empty: bool) -> Vec<Item> {
         ])
         .with([
             has(
-                !listing,
+                !listing && !facts.results,
                 command(Icon::Paste, "Paste", "Ctrl+V", Command::Paste).when(facts.can_paste),
             ),
             has_files(
@@ -350,10 +367,16 @@ fn views(facts: &Facts<'_>) -> Vec<Item> {
             Some(command(Icon::Zoom, "Smaller", "Ctrl+−", Command::Zoom(-1)).bare()),
             Some(command(Icon::Zoom, "Usual Size", "Ctrl+0", Command::ZoomReset).bare()),
         ])
-        .with([Some(
-            command(Icon::Shown, "Hidden Files", "Ctrl+H", Command::ToggleHidden)
-                .checked(facts.show_hidden),
-        )])
+        .with([
+            Some(
+                command(Icon::Shown, "Hidden Files", "Ctrl+H", Command::ToggleHidden)
+                    .checked(facts.show_hidden),
+            ),
+            Some(
+                command(Icon::Shown, "Second Pane", "F3", Command::TogglePanes)
+                    .checked(facts.across.is_some()),
+            ),
+        ])
         .0
 }
 

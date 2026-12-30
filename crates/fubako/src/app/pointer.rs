@@ -14,10 +14,10 @@ impl App {
             let spot = match over {
                 Some(files::Spot::File(at)) if !self.is_folder_at(id, at) => files::Spot::Folder,
                 Some(spot) => spot,
-                None => return self.dragged_over(Zone::Files(files::Spot::Folder), None),
+                None => return self.dragged_over(Zone::Files(id, files::Spot::Folder), None),
             };
             let into = self.drop_place(id, spot);
-            return self.dragged_over(Zone::Files(spot), into);
+            return self.dragged_over(Zone::Files(id, spot), into);
         }
         let busy = self.is_blocked() || self.menu.is_some() || self.renaming.is_some();
         if matches!(event, Event::MenuByKey(_)) && busy {
@@ -29,6 +29,13 @@ impl App {
             self.path = None;
             renamed = self.leave_rename();
             self.leave_typing();
+        }
+        // What only follows from the window or the pointer moving changes nothing about that.
+        if !matches!(
+            event,
+            Event::Resized(_) | Event::Scrolled(_) | Event::BandStretched(_) | Event::BandEnded
+        ) {
+            self.use_pane_of(id);
         }
         let done = self.files_event_in(id, event);
         let menu = match event {
@@ -49,6 +56,8 @@ impl App {
         let folder = &self.find_tab(id)?.folder;
         let into = match spot {
             files::Spot::File(position) => folder.get(position)?.destination(),
+            // Files put there would not be seen among those found.
+            files::Spot::Folder if folder.results => return None,
             files::Spot::Folder => &folder.location,
         };
         Some(into.clone())

@@ -124,6 +124,11 @@ impl Menu {
         }
     }
 
+    #[cfg(test)]
+    pub fn items(&self) -> &[Item] {
+        &self.items
+    }
+
     /// Fills the submenu called `label` with what was looked up meanwhile.
     pub fn fill(&mut self, label: &str, items: Vec<Item>) {
         let found = self.items.iter_mut().find_map(|item| match item {

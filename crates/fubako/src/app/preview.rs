@@ -2,17 +2,25 @@
 //! pictures are written there to look at.
 
 use fubako_core::bookmarks::Bookmark;
+use fubako_core::content::audio::Audio;
+use fubako_core::content::color::color;
+use fubako_core::details::Amount;
 use fubako_core::entry::Link;
 use fubako_core::ops::{Conflict, Request, Trouble};
+use fubako_core::search::Outcome;
+use fubako_core::thumbs::Picture;
 use fubako_core::{Entry, Error, Location};
 use fubako_ui::Palette;
 use iced::{Point, Size};
 
 use super::folder::Pick;
 use super::folder::tests::entry;
+use super::glance::{self, Content};
 use super::jobs::{self, Job, Purpose, Question};
 use super::keys::Command;
 use super::prompt::{self, Prompt};
+use super::tab::{self, Found};
+use super::thumbs::Thumb;
 use super::{App, Message, menu, pathbar, sidebar, style};
 use crate::storage::views::Mode;
 
@@ -98,6 +106,79 @@ pub fn demo(palette: Palette) -> App {
     app
 }
 
+/// Looks for `text` and finds a few files.
+pub fn found(app: &mut App, text: &str) {
+    let _ = app.command(Command::Search);
+    let _ = app.update(Message::SearchTyped(text.to_owned()));
+    let _ = app.tab_mut().search_now();
+    let here = Location::local("/srv/documents");
+    let entries = vec![
+        typed(&here, "report.pdf", "application/pdf", 2_340_000),
+        entry(&here.join("a"), "reports/"),
+        typed(&here.join("a/reports"), "report.txt", "text/plain", 912),
+        typed(
+            &here.join("projects/2026/spring"),
+            "final report.odt",
+            "application/vnd.oasis.opendocument.text",
+            48_000,
+        ),
+    ];
+    let event = (
+        app.tab().generation(),
+        tab::Event::Search(Found::Found(entries)),
+    );
+    let _ = app.update(Message::Tab(app.tab().id, event));
+}
+
+/// A made-up photo: a sky over hills.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss
+)] // colors from 0 to 255
+fn photo(width: u32, height: u32) -> Picture {
+    let pixel = |x: u32, y: u32| {
+        let (x, y) = (x as f32 / width as f32, y as f32 / height as f32);
+        let hill = 0.62 + 0.12 * (x * 7.0).sin();
+        if y > hill {
+            [46, 92, 60, 255]
+        } else {
+            [(90.0 + 140.0 * y) as u8, (140.0 + 60.0 * y) as u8, 214, 255]
+        }
+    };
+    Picture {
+        width,
+        height,
+        pixels: (0..height)
+            .flat_map(|y| (0..width).flat_map(move |x| pixel(x, y)))
+            .collect(),
+    }
+}
+
+fn with_pictures(palette: Palette) -> App {
+    let mut app = demo(palette);
+    let documents = Location::local("/srv/documents");
+    for (name, width, height) in [
+        ("holiday in the mountains with everyone.jpg", 256, 171),
+        ("trailer.mkv", 256, 144),
+        ("annual report.pdf", 181, 256),
+    ] {
+        let thumb = Thumb::new(photo(width, height), 256);
+        app.thumbs.put(documents.join(name), thumb);
+    }
+    app
+}
+
+#[tokio::test]
+async fn pictures_take_the_place_of_icons() {
+    let mut app = with_pictures(Palette::DARK);
+    let _ = app.command(Command::Zoom(1));
+    render(&app, "pictures-grid");
+    let mut app = with_pictures(Palette::LIGHT);
+    let _ = app.command(Command::Show(Mode::List));
+    render(&app, "pictures-list");
+}
+
 fn render(app: &App, name: &str) {
     render_at(app, name, WINDOW);
 }
@@ -167,6 +248,69 @@ async fn the_path_bar_draws_completions_and_errors() {
     let number = app.paths_asked;
     let _ = app.update(Message::PathFound(number, gone, Err(Error::NotFound)));
     render(&app, "path-error");
+}
+
+#[tokio::test]
+async fn renaming_many_files_draws() {
+    use super::prompt::rename::{Edit, Mode as Way};
+    let edit = |app: &mut App, edit| {
+        let event = prompt::Event::Rename(edit);
+        let _ = app.update(Message::Prompt(app.prompts, event));
+    };
+    for (palette, scheme) in [(Palette::DARK, "dark"), (Palette::LIGHT, "light")] {
+        let mut app = demo(palette);
+        app.tab_mut().folder.pick(3, Pick::Only);
+        app.tab_mut().folder.pick(9, Pick::Range);
+        let _ = app.command(Command::Rename);
+        edit(&mut app, Edit::Find("e".to_owned()));
+        edit(&mut app, Edit::With("E".to_owned()));
+        render(&app, &format!("rename-replace-{scheme}"));
+        edit(&mut app, Edit::Mode(Way::Pattern));
+        edit(&mut app, Edit::Pattern("Summer {n}".to_owned()));
+        render(&app, &format!("rename-number-{scheme}"));
+        edit(&mut app, Edit::Pattern("Sum/mer".to_owned()));
+        render(&app, &format!("rename-wrong-{scheme}"));
+    }
+}
+
+#[tokio::test]
+async fn two_panes_draw_in_both_schemes() {
+    for (palette, scheme) in [(Palette::DARK, "dark"), (Palette::LIGHT, "light")] {
+        let mut app = demo(palette);
+        app.tab_mut().folder.pick(3, Pick::Only);
+        let _ = app.command(Command::TogglePanes);
+        let projects = Location::local("/srv/projects");
+        let _ = app.go(projects.clone(), super::tab::Way::To);
+        app.tab_mut().fill(files(&projects));
+        let _ = app.command(Command::Show(Mode::List));
+        for tab in &mut app.tabs {
+            tab.folder.resize(Size::new(484.0, 620.0));
+        }
+        app.tab_mut().folder.pick(5, Pick::Only);
+        render(&app, &format!("panes-{scheme}"));
+    }
+}
+
+#[tokio::test]
+async fn searches_draw() {
+    let mut app = demo(Palette::DARK);
+    let _ = app.command(Command::Search);
+    render(&app, "search-begins");
+    for (palette, scheme) in [(Palette::DARK, "dark"), (Palette::LIGHT, "light")] {
+        let mut app = demo(palette);
+        found(&mut app, "report");
+        app.tab_mut().folder.pick(1, Pick::Only);
+        render(&app, &format!("search-{scheme}"));
+    }
+    let mut app = demo(Palette::DARK);
+    found(&mut app, "report");
+    render(&app, "search-running");
+    let _ = app.update(Message::SearchTyped("nowhere".to_owned()));
+    let _ = app.tab_mut().search_now();
+    let done = Found::Done(Ok(Outcome::default()));
+    let event = (app.tab().generation(), tab::Event::Search(done));
+    let _ = app.update(Message::Tab(app.tab().id, event));
+    render(&app, "search-nothing");
 }
 
 #[tokio::test]
@@ -356,4 +500,106 @@ async fn a_folder_open_as_root_warns() {
         app.tab_mut().fill(files(&etc));
         render(&app, &format!("root-{scheme}"));
     }
+}
+
+fn glancing(palette: Palette, name: &str, content: Content) -> App {
+    let mut app = with_pictures(palette);
+    app.window = WINDOW;
+    app.tab_mut().folder.size.width -= 320.0;
+    let position = app
+        .tab()
+        .folder
+        .position(&Location::local("/srv/documents").join(name));
+    app.tab_mut().folder.pick(position.unwrap(), Pick::Only);
+    let _ = app.command(Command::TogglePreview);
+    let _ = app.update(Message::Glanced(app.glance_number(), Content::Nothing));
+    let _ = app.update(Message::Glanced(app.glance_number(), content));
+    app
+}
+
+#[tokio::test]
+async fn the_preview_draws_what_is_in_files() {
+    const CODE: &str = "//! Starts the app.\n\nuse std::process::ExitCode;\n\nfn main() -> ExitCode {\n    let name = \"文箱\"; // what it is called\n    println!(\"{name} is ready after {} steps\", 42);\n    ExitCode::SUCCESS\n}\n";
+    const WORDS: &str = "# Notes\n\nSome *words* with `code` and a [link](https://example.org).\n\n- one\n- two\n\n```sh\nmake install\n```\n\n> A quote.\n";
+    let photo = || Thumb::new(photo(640, 427), 640);
+    let archive = [
+        ("photos/", 0),
+        ("photos/garden/cake.jpg", 3_400_000),
+        ("photos/garden/lanterns at night.jpg", 2_100_000),
+        ("photos/index.html", 1_200),
+        ("read me.txt", 300),
+    ];
+    let archive = archive.map(|(path, size)| fubako_archive::Item {
+        path: path.into(),
+        kind: if path.ends_with('/') {
+            fubako_archive::Kind::Folder
+        } else {
+            fubako_archive::Kind::File
+        },
+        size,
+        modified: None,
+        mode: None,
+    });
+    for (palette, scheme) in [(Palette::DARK, "dark"), (Palette::LIGHT, "light")] {
+        let audio = Audio {
+            title: Some("A walk in the rain".to_owned()),
+            artist: Some("The Fireflies".to_owned()),
+            length: Some(187),
+            bitrate: Some(912),
+            ..Audio::default()
+        };
+        let amount = Amount {
+            files: 1204,
+            folders: 86,
+            bytes: 3_200_000_000,
+            closed: 0,
+        };
+        let contents = [
+            (
+                "holiday in the mountains with everyone.jpg",
+                "photo",
+                Content::Picture(photo(), Some((6000, 4003))),
+            ),
+            (
+                "main.rs",
+                "code",
+                Content::Text {
+                    pieces: color(CODE, "main.rs", scheme == "dark"),
+                    whole: false,
+                },
+            ),
+            (
+                "notes.md",
+                "markdown",
+                Content::Markdown {
+                    items: iced::widget::markdown::parse(WORDS).collect(),
+                    whole: true,
+                },
+            ),
+            (
+                "interview.flac",
+                "audio",
+                Content::Audio(Box::new(audio), None),
+            ),
+            (
+                "photos_from_the_garden_party_2026-08-14.tar.zst",
+                "archive",
+                Content::Archive(glance::listing(archive.to_vec())),
+            ),
+            ("projects", "folder", Content::Folder(amount, false)),
+            (
+                "budget.xlsx",
+                "failed",
+                Content::Failed("It could not be read".to_owned()),
+            ),
+        ];
+        for (name, picture, content) in contents {
+            let app = glancing(palette, name, content);
+            render(&app, &format!("glance-{picture}-{scheme}"));
+        }
+    }
+    let mut app = demo(Palette::DARK);
+    app.tab_mut().folder.size.width = 440.0;
+    let _ = app.command(Command::TogglePreview);
+    render_at(&app, "glance-none", Size::new(760.0, 500.0));
 }

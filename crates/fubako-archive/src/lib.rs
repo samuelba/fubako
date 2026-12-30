@@ -187,6 +187,11 @@ pub fn extract(
     pace.outcome(settled)
 }
 
+/// Whether a file with this name can be listed and extracted.
+pub fn is_archive(name: &str) -> bool {
+    Format::of(OsStr::new(name)).is_some()
+}
+
 fn format_of(archive: &Path) -> Result<Format> {
     let name = name_of(archive);
     Format::of(name).ok_or_else(|| Error::Unsupported(name.to_string_lossy().into_owned()))

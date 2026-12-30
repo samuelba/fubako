@@ -138,6 +138,8 @@ fn facts<'a>(here: &'a Location, actions: &'a [Action]) -> Facts<'a> {
         view: View::default(),
         show_hidden: false,
         bookmarked: false,
+        results: false,
+        across: None,
     }
 }
 
@@ -174,7 +176,7 @@ fn entries_fit_what_was_clicked() {
     assert!(of(&[&archive], "Extract Here") && !of(&[&file], "Extract Here"));
     assert!(!of(&[&archive, &file], "Extract Here"));
     assert!(of(&[&file, &folder], "Compress…"));
-    assert!(of(&[&file], "Rename…") && !of(&[&file, &folder], "Rename…"));
+    assert!(of(&[&file], "Rename…") && of(&[&file, &folder], "Rename…"));
 }
 
 #[test]

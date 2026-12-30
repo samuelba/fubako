@@ -11,6 +11,31 @@ use super::{App, Message};
 const MOST_CLOSED: usize = 20;
 
 impl App {
+    /// The commands for tabs and panes.
+    pub(super) fn tab_command(&mut self, command: Command) -> Task<Message> {
+        match command {
+            Command::NewTab => {
+                let location = self.tab().location().clone();
+                return self.open_tab(location);
+            }
+            Command::CloseTab => return self.close_tab(self.tab().id),
+            Command::ReopenTab => {
+                if let Some(location) = self.closed.pop() {
+                    return self.open_tab(location);
+                }
+            }
+            Command::NextTab => self.step_tab(1),
+            Command::PreviousTab => self.step_tab(-1),
+            Command::Tab(number) => self.show_tab_number(number),
+            Command::TogglePanes => return self.toggle_panes(),
+            Command::SwitchPane => self.switch_pane(),
+            Command::CopyAcross => return self.send_across(false),
+            Command::MoveAcross => return self.send_across(true),
+            _ => {}
+        }
+        Task::none()
+    }
+
     pub(super) fn tab_event(&mut self, id: tab::Id, event: tab::Numbered) -> Task<Message> {
         let Some(tab) = self.find_tab(id) else {
             return Task::none();
@@ -32,6 +57,9 @@ impl App {
     }
 
     pub(super) fn revisit(&mut self, way: Way) -> Task<Message> {
+        if way == Way::Back && self.tab().search().is_some() {
+            return self.end_search();
+        }
         match self.tab().next(way).cloned() {
             Some(location) => self.go(location, way),
             None => Task::none(),
@@ -49,7 +77,8 @@ impl App {
         let Some(tab) = self.find_tab(id) else {
             return Task::none();
         };
-        let task = if way == Way::To && *tab.location() == location {
+        let here = way == Way::To && *tab.location() == location;
+        let task = if here && !tab.folder.results {
             tab.reload()
         } else {
             tab.go(location, way, view)
@@ -74,6 +103,7 @@ impl App {
         let mut tab = Tab::new(id, location, view, self.settings.show_hidden);
         if let Some(current) = self.tabs.get(self.current) {
             tab.folder.size = current.folder.size;
+            tab.right = current.right;
         }
         let task = tab.open().map(move |event| Message::Tab(id, event));
         let place = self.current + 1 + self.behind;
@@ -88,6 +118,9 @@ impl App {
             self.renaming = None;
             self.menu = None;
             self.end_typing();
+            if self.tabs[index].right != self.tab().right {
+                self.other = Some(self.tab().id);
+            }
             self.current = index;
             self.behind = 0;
         }
@@ -104,14 +137,26 @@ impl App {
         self.renaming = None;
         self.menu = None;
         self.end_typing();
+        let current = self.tab().id;
         let tab = self.tabs.remove(index);
         self.behind = 0;
         self.closed.push(tab.location().clone());
         let surplus = self.closed.len().saturating_sub(MOST_CLOSED);
         self.closed.drain(..surplus);
-        if index < self.current || self.current == self.tabs.len() {
-            self.current -= 1;
+        // The next tab of the pane takes its place, or the one before the last.
+        let in_pane = |tab: &&Tab, right| tab.right == right;
+        let next = self.tabs[index..].iter().find(|it| in_pane(it, tab.right));
+        let before = || self.tabs[..index].iter().rfind(|it| in_pane(it, tab.right));
+        let next = next.or_else(before).map(|tab| tab.id);
+        let shown = if id == current {
+            next.or_else(|| self.other.take()).unwrap_or(current)
+        } else {
+            current
+        };
+        if self.other == Some(id) {
+            self.other = next;
         }
+        self.current = self.index_of(shown).unwrap_or(0);
         Task::none()
     }
 }

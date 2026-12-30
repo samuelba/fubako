@@ -382,6 +382,15 @@ pub fn distinct(color: Color, text: &str) -> Color {
     }
 }
 
+/// `color` moved towards `text` until it can be read on `ground`.
+pub fn readable(color: Color, ground: Color, text: Color) -> Color {
+    const CONTRAST: f32 = 4.5;
+    (0_u8..=10)
+        .map(|step| mix(color, text, f32::from(step) / 10.0))
+        .find(|color| color.relative_contrast(ground) >= CONTRAST)
+        .unwrap_or(text)
+}
+
 /// `a` moved `amount` of the way towards `b`.
 pub fn mix(a: Color, b: Color, amount: f32) -> Color {
     Color {
@@ -395,6 +404,17 @@ pub fn mix(a: Color, b: Color, amount: f32) -> Color {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pale_colors_are_made_readable_and_strong_ones_stay() {
+        let Palette {
+            background, text, ..
+        } = Palette::LIGHT;
+        let pale = readable(Color::from_rgb8(0xd0, 0xd0, 0xd0), background, text);
+        assert!(pale.relative_contrast(background) >= 4.5);
+        let strong = Color::from_rgb8(0x18, 0x36, 0x91);
+        assert_eq!(readable(strong, background, text), strong);
+    }
 
     #[test]
     fn texts_differ_in_a_color_that_looks_the_same() {

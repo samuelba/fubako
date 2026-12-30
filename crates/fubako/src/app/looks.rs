@@ -31,6 +31,11 @@ impl App {
         }
         folder.scroll_to(folder.scroll);
         folder.reveal_cursor();
+        if folder.results {
+            // How the files found look says nothing about the folder.
+            self.match_again();
+            return Task::none();
+        }
         let location = folder.location.clone();
         if self.settings.remember_views {
             self.views.set(&location, view, self.settings.view);
@@ -60,14 +65,20 @@ impl App {
         }
     }
 
-    pub(super) fn toggle_hidden(&mut self) {
+    pub(super) fn toggle_hidden(&mut self) -> Task<Message> {
         let show_hidden = !self.settings.show_hidden;
         self.settings
             .change(|settings| settings.show_hidden = show_hidden);
+        let mut searches = Vec::new();
         for tab in &mut self.tabs {
-            tab.folder.show_hidden = self.settings.show_hidden;
+            tab.folder.show_hidden = show_hidden;
             tab.folder.arrange();
             tab.folder.scroll_to(tab.folder.scroll);
+            if tab.folder.results {
+                let id = tab.id;
+                searches.push(tab.search_now().map(move |event| Message::Tab(id, event)));
+            }
         }
+        Task::batch(searches)
     }
 }

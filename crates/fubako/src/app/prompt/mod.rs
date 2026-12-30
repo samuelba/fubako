@@ -3,13 +3,16 @@
 pub mod compress;
 pub mod open_with;
 pub mod properties;
+pub mod rename;
 mod run;
 
 use fubako_core::apps::App as Program;
 use fubako_core::details::{Amount, Details};
+use fubako_core::ops::Request;
 use fubako_core::{Entry, Error, Location};
 use iced::keyboard::Key;
 use iced::keyboard::key::Named;
+use iced::widget::operation;
 use iced::{Element, Task};
 
 use super::archives::Secret;
@@ -18,6 +21,7 @@ use crate::storage::settings::Packing;
 use compress::Compress;
 use open_with::OpenWith;
 use properties::Properties;
+use rename::Rename;
 
 #[derive(Debug)]
 pub enum Prompt {
@@ -26,6 +30,7 @@ pub enum Prompt {
     /// What to do with a file that can be run.
     Run(Box<Entry>),
     Properties(Box<Properties>),
+    Rename(Box<Rename>),
 }
 
 #[derive(Debug, Clone)]
@@ -49,6 +54,7 @@ pub enum Event {
     Measured(Amount, bool),
     /// Sets permission bits, or takes them away.
     Mode(u32, bool),
+    Rename(rename::Edit),
     Submit,
 }
 
@@ -77,7 +83,18 @@ impl App {
                 let task = properties.update(event);
                 return task.map(move |event| Message::Prompt(number, event));
             }
-            (Prompt::Run(_), _) => {}
+            (Prompt::Rename(_), Event::Submit) => return self.rename_all(),
+            (Prompt::Rename(rename), Event::Rename(edit)) => {
+                let mode = match &edit {
+                    rename::Edit::Mode(mode) => Some(*mode),
+                    _ => None,
+                };
+                rename.update(edit);
+                if let Some(mode) = mode {
+                    return operation::focus(rename::field(mode));
+                }
+            }
+            (Prompt::Run(_) | Prompt::Rename(_), _) => {}
         }
         Task::none()
     }
@@ -116,7 +133,19 @@ impl App {
             Prompt::OpenWith(open) => open.view(self.palette, send),
             Prompt::Run(entry) => run::view(entry, self.palette, send),
             Prompt::Properties(properties) => properties.view(self, send),
+            Prompt::Rename(rename) => rename.view(self.palette, send),
         }
+    }
+
+    fn rename_all(&mut self) -> Task<Message> {
+        let Some(Prompt::Rename(rename)) = self.prompt.take_if(|prompt| match prompt {
+            Prompt::Rename(rename) => rename.is_ready(),
+            _ => false,
+        }) else {
+            return Task::none();
+        };
+        let request = Request::RenameAll(rename.renames());
+        self.start(request, super::jobs::Purpose::Plain)
     }
 
     fn pack(&mut self) -> Task<Message> {

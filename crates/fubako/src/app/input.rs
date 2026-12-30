@@ -4,7 +4,7 @@ use iced::keyboard::{self, Modifiers};
 use iced::{Event as Input, Task, event, mouse, window};
 
 use super::keys::{self, Command};
-use super::{App, Message};
+use super::{App, Message, dialogs, thumbs};
 
 impl App {
     pub(super) fn key(
@@ -16,6 +16,9 @@ impl App {
     ) -> Task<Message> {
         use keyboard::key::Named;
         if self.is_blocked() {
+            if *key == keyboard::Key::Named(Named::Tab) {
+                return dialogs::next_field(modifiers.shift());
+            }
             return self.dialog_key(key);
         }
         if self.menu.is_some() {
@@ -52,7 +55,7 @@ impl App {
             // No name starts like this, so it is a path.
             (None, "/") => self.edit_path(Some("/".to_owned())),
             (None, "~") => self.edit_path(Some("~/".to_owned())),
-            (None, " ") => Task::none(),
+            (None, " ") => self.command(Command::TogglePreview),
             (typed, _) => {
                 let before = typed.as_ref().map_or("", |typed| typed.text.as_str());
                 self.type_name(format!("{before}{text}"))
@@ -109,6 +112,9 @@ pub(super) fn input(input: Input, status: event::Status, _: window::Id) -> Optio
             }
         },
         Input::Window(window::Event::Unfocused) => Some(Message::Unfocused),
+        Input::Window(window::Event::Rescaled(scale)) => {
+            Some(Message::Thumbs(thumbs::Event::Rescaled(scale)))
+        }
         Input::Mouse(mouse::Event::ButtonPressed(mouse::Button::Back)) => {
             Some(Message::Command(Command::Back))
         }

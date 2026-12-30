@@ -9,7 +9,7 @@ use fubako_core::{Entry, Error, Location, jump};
 use iced::{Rectangle, Size};
 
 use super::geometry::{Geometry, Step};
-use crate::storage::views::View;
+use crate::storage::views::{Mode, View};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum State {
@@ -39,6 +39,8 @@ pub struct Folder {
     /// The room it is drawn in.
     pub size: Size,
     pub show_hidden: bool,
+    /// The files were found in the folder and below it.
+    pub results: bool,
     entries: Vec<Entry>,
     /// The entries shown, in order.
     shown: Vec<usize>,
@@ -64,6 +66,7 @@ impl Folder {
             scroll: 0.0,
             size: Size::new(800.0, 600.0),
             show_hidden,
+            results: false,
             entries: Vec::new(),
             shown: Vec::new(),
             selected: HashSet::new(),
@@ -73,6 +76,74 @@ impl Folder {
             awaited: Vec::new(),
             before_band: HashSet::new(),
         }
+    }
+
+    /// The same folder, to take in files found in it and below.
+    #[must_use]
+    pub fn for_results(&self) -> Self {
+        let view = View {
+            mode: Mode::List,
+            ..self.view
+        };
+        Self {
+            size: self.size,
+            results: true,
+            ..Self::new(self.location.clone(), view, self.show_hidden)
+        }
+    }
+
+    /// Lets go of the files, to be filled again. Those selected will be again if they return.
+    pub fn empty(&mut self) {
+        let selected = self.selection().into_iter();
+        let selected = selected.map(|entry| entry.location.clone()).collect();
+        let awaited = std::mem::take(&mut self.awaited);
+        *self = Self {
+            size: self.size,
+            results: self.results,
+            awaited: if awaited.is_empty() {
+                selected
+            } else {
+                awaited
+            },
+            filter: std::mem::take(&mut self.filter),
+            ..Self::new(self.location.clone(), self.view, self.show_hidden)
+        };
+    }
+
+    /// Takes in more files beside those that are there.
+    pub fn add(&mut self, entries: Vec<Entry>) {
+        self.entries.extend(entries);
+        self.state = State::Ready;
+        self.arrange();
+        self.find_awaited();
+    }
+
+    /// Takes in `entries` in place of those that are there, if there are any.
+    pub fn refill(&mut self, entries: Vec<Entry>) {
+        if self.state == State::Ready {
+            self.fill(entries);
+        }
+    }
+
+    /// Follows files that went from the first place to the second, unless that is elsewhere.
+    pub fn relocate(&mut self, pairs: &[(Location, Location)]) {
+        let places = self.entries.iter().enumerate();
+        let mut places: HashMap<Location, usize> = places
+            .map(|(index, entry)| (entry.location.clone(), index))
+            .collect();
+        // One after another, as a file may have taken the place another left.
+        for (from, to) in pairs {
+            if let Some(index) = places.remove(from)
+                && to.is_within(&self.location)
+            {
+                self.entries[index].location = to.clone();
+                places.insert(to.clone(), index);
+            }
+        }
+    }
+
+    pub fn entries(&self) -> &[Entry] {
+        &self.entries
     }
 
     /// Takes in what is in the folder now.
@@ -127,8 +198,13 @@ impl Folder {
         let Some(first) = found.first().copied() else {
             return;
         };
+        let awaited = std::mem::take(&mut self.awaited);
         self.pick(first, Pick::Only);
         self.selected = found.iter().map(|position| self.shown[*position]).collect();
+        if self.results {
+            // The others may be found later.
+            self.awaited = awaited;
+        }
     }
 
     /// Puts the files in order again after a change to the view, the filter or the entries.
@@ -193,12 +269,26 @@ impl Folder {
         self.entries.iter().any(|entry| entry.name == name)
     }
 
+    /// True if `file` cannot have this name because there is another with it.
+    pub fn is_taken(&self, file: &Location, name: &str) -> bool {
+        let folder = file.parent();
+        let same = |entry: &Entry| entry.name == name && entry.location.parent() == folder;
+        self.entries.iter().any(same)
+    }
+
     pub fn is_selected(&self, position: usize) -> bool {
         self.selected.contains(&self.shown[position])
     }
 
     pub fn selected_count(&self) -> usize {
         self.selected.len()
+    }
+
+    /// The selected file, if it is a single one.
+    pub fn only_selected(&self) -> Option<&Entry> {
+        let mut selected = self.selected.iter();
+        let only = selected.next().filter(|_| self.selected.len() == 1)?;
+        self.entries.get(*only)
     }
 
     /// The selected files, in the order shown.

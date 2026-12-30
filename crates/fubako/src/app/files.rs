@@ -8,6 +8,7 @@ use fubako_ui::art::Art;
 use fubako_ui::icon::Icon;
 use fubako_ui::widget::mix;
 use fubako_ui::{Palette, radius, space};
+use iced::advanced::image::{Image, Renderer as _};
 use iced::advanced::mouse::{Click, click};
 use iced::advanced::svg::{Renderer as _, Svg};
 use iced::advanced::text::Alignment;
@@ -24,6 +25,7 @@ use super::columns::{self, Column};
 use super::folder::Folder;
 use super::geometry::{BAR, Geometry, Hit, LINE, NAME_LINES, TEXT};
 use super::label::{Labels, Setting};
+use super::thumbs::Thumb;
 use crate::storage::views::Mode;
 
 /// How far the pointer moves before a press is a drag.
@@ -72,11 +74,15 @@ impl<Message> std::fmt::Debug for Files<'_, Message> {
     }
 }
 
+type Pictures<'a> = Box<dyn Fn(&Entry) -> Option<&'a Thumb> + 'a>;
+
 pub struct Files<'a, Message> {
     folder: &'a Folder,
     palette: Palette,
     /// The keyboard goes here, so its place is marked.
     focused: bool,
+    /// The pane is not the one in use.
+    dimmed: bool,
     /// Files are being dragged over the window.
     drag: bool,
     /// What a drop would go into: one of the folders, or the one shown.
@@ -84,6 +90,10 @@ pub struct Files<'a, Message> {
     /// The files cut, which show faded.
     cut: &'a HashSet<Location>,
     art: Box<dyn Fn(&Entry) -> Art + 'a>,
+    /// The picture of a file, in place of its icon.
+    thumb: Pictures<'a>,
+    /// The pixels to a unit of the window.
+    scale: f32,
     on_event: Box<dyn Fn(Event) -> Message + 'a>,
 }
 
@@ -99,16 +109,32 @@ impl<'a, Message> Files<'a, Message> {
             folder,
             palette,
             focused: true,
+            dimmed: false,
             drag: false,
             target: None,
             cut,
             art: Box::new(art),
+            thumb: Box::new(|_| None),
+            scale: 1.0,
             on_event: Box::new(on_event),
         }
     }
 
+    pub fn dimmed(self, dimmed: bool) -> Self {
+        Self { dimmed, ..self }
+    }
+
     pub fn focused(self, focused: bool) -> Self {
         Self { focused, ..self }
+    }
+
+    /// With a picture for the files that `thumb` has one for, in a window with this scale.
+    pub fn pictured(self, thumb: impl Fn(&Entry) -> Option<&'a Thumb> + 'a, scale: f32) -> Self {
+        Self {
+            thumb: Box::new(thumb),
+            scale,
+            ..self
+        }
     }
 
     /// With files dragged over the window, which would go into `target`.
@@ -186,7 +212,7 @@ fn band(from: Point, to: Point) -> Rectangle {
 
 impl<Message> Files<'_, Message> {
     fn columns(&self, width: f32) -> Vec<(Column, f32)> {
-        columns::fitting(width, self.folder.location.is_trash())
+        columns::of(self.folder, width)
     }
 
     /// The file under `pointer`, a point of the window.
@@ -417,6 +443,7 @@ impl<Message> Files<'_, Message> {
         let list = self.folder.view.mode == Mode::List;
         let fill = match (target, selected, hovered) {
             (true, _, _) => palette.accent.scale_alpha(0.30),
+            (_, true, _) if self.dimmed => palette.text.scale_alpha(0.12),
             (_, true, true) => palette.accent.scale_alpha(0.26),
             (_, true, false) => palette.accent.scale_alpha(0.20),
             (_, _, true) => palette.text.scale_alpha(0.06),
@@ -447,17 +474,20 @@ impl<Message> Files<'_, Message> {
             return;
         };
         let palette = self.palette;
-        let side = (icon.width * 0.34).clamp(9.0, 28.0);
+        let side = (icon.width.max(icon.height) * 0.34).clamp(9.0, 28.0);
         let corner = Point::new(icon.x + icon.width - side, icon.y + icon.height - side);
         let place = Rectangle::new(corner, Size::new(side, side));
-        fill_quad(renderer, place, round(), palette.surface[0]);
         let (mark, color) = if link.broken {
             (Icon::Close, palette.danger)
         } else {
             (Icon::Link, palette.text)
         };
         let mark = Svg::new(mark.handle()).color(color);
-        renderer.draw_svg(mark, place.shrink(side * 0.2), view);
+        // A layer of its own, as pictures are drawn over all colored grounds of theirs.
+        renderer.with_layer(view, |renderer| {
+            fill_quad(renderer, place, round(), palette.surface[0]);
+            renderer.draw_svg(mark, place.shrink(side * 0.2), view);
+        });
     }
 
     fn draw_details(
@@ -481,7 +511,7 @@ impl<Message> Files<'_, Message> {
                     width: width - 16.0,
                     ..cell
                 };
-                let value = column.value(entry);
+                let value = column.value(entry, &self.folder.location);
                 let (labels, view) = (scene.labels, scene.view);
                 labels.draw(renderer, &value, setting, place, color, view);
             }
@@ -517,7 +547,16 @@ impl<Message> Files<'_, Message> {
                 ..cell
             };
             let ground = if self.folder.is_selected(position) {
-                mix(palette.background, palette.accent, 0.22)
+                let tint = if self.dimmed {
+                    palette.text
+                } else {
+                    palette.accent
+                };
+                mix(
+                    palette.background,
+                    tint,
+                    if self.dimmed { 0.12 } else { 0.22 },
+                )
             } else {
                 palette.surface[1]
             };
@@ -545,9 +584,36 @@ impl<Message> Files<'_, Message> {
     ) {
         let icon = scene.geometry.icon_place(position) + scene.shift;
         let faded = if self.is_faded(entry) { 0.55 } else { 1.0_f32 };
-        let art = (self.art)(entry).handle(scene.geometry.icon);
-        renderer.draw_svg(Svg::new(art).opacity(faded), icon, scene.view);
+        let icon = if let Some(thumb) = (self.thumb)(entry) {
+            self.draw_thumb(renderer, thumb, icon, faded)
+        } else {
+            let art = (self.art)(entry).handle(scene.geometry.icon);
+            renderer.draw_svg(Svg::new(art).opacity(faded), icon, scene.view);
+            icon
+        };
         self.draw_mark(renderer, entry, icon, scene.view);
+    }
+
+    /// Draws a picture in place of an icon, and tells where it is.
+    fn draw_thumb(
+        &self,
+        renderer: &mut Renderer,
+        thumb: &Thumb,
+        icon: Rectangle,
+        faded: f32,
+    ) -> Rectangle {
+        let place = thumb.place(icon, self.scale);
+        if thumb.solid && icon.width >= 32.0 {
+            let border = Border {
+                color: self.palette.border.scale_alpha(faded),
+                width: 1.0,
+                radius: 1.0.into(),
+            };
+            fill_quad(renderer, place.expand(1.0), border, Color::TRANSPARENT);
+        }
+        let picture = Image::new(thumb.handle.clone()).opacity(faded);
+        renderer.draw_image(picture, place, place);
+        place
     }
 
     /// The rubber band and the scrollbar.

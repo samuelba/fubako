@@ -23,7 +23,8 @@ const PICTURE: f32 = 48.0;
 /// The parts of the window files can be dropped on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Zone {
-    Files(Spot),
+    /// The files of a tab.
+    Files(tab::Id, Spot),
     /// A row of the sidebar, by section and place in it.
     Side(usize, usize),
     Tab(tab::Id),
@@ -32,7 +33,8 @@ pub enum Zone {
 impl Zone {
     /// True for one part of the window, wherever in it.
     fn is(self, other: Self) -> bool {
-        self == other || matches!((self, other), (Self::Files(_), Self::Files(_)))
+        self == other
+            || matches!((self, other), (Self::Files(one, _), Self::Files(two, _)) if one == two)
     }
 }
 
@@ -153,17 +155,19 @@ impl App {
     /// The files in view may have moved below the pointer: a drop goes where it is shown to go.
     pub(super) fn aim_again(&mut self) -> Task<Message> {
         let over = self.drag.as_ref().and_then(|drag| drag.over.as_ref());
-        let Some((Zone::Files(spot), before)) = over else {
+        let Some((Zone::Files(id, spot), before)) = over else {
             return Task::none();
         };
-        let (spot, before) = (*spot, before.clone());
-        let id = self.tab().id;
+        let (id, spot, before) = (*id, *spot, before.clone());
         let spot = match spot {
             Spot::File(at) if !self.is_folder_at(id, at) => Spot::Folder,
             spot => spot,
         };
         match self.drop_place(id, spot) {
-            Some(target) if target != before => self.dragged_over(Zone::Files(spot), Some(target)),
+            Some(target) if target != before => {
+                self.dragged_over(Zone::Files(id, spot), Some(target))
+            }
+            None => self.dragged_over(Zone::Files(id, spot), None),
             _ => Task::none(),
         }
     }
@@ -274,7 +278,7 @@ mod tests {
             ("/a/e", true),
             ("/", true),
         ] {
-            drag.over = Some((Zone::Files(Spot::Folder), at(target)));
+            drag.over = Some((Zone::Files(0, Spot::Folder), at(target)));
             assert_eq!(drag.target().is_some(), possible, "{target}");
         }
         drag.over = Location::from_uri("recent:///").map(|recent| (Zone::Side(0, 0), recent));

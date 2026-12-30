@@ -387,6 +387,7 @@ fn title(work: &Work) -> String {
         Request::Duplicate(files) => format!("Duplicating {}", named(files)),
         Request::Link { files, .. } => format!("Linking {}", named(files)),
         Request::Rename { file, .. } => format!("Renaming “{}”", file.label()),
+        Request::RenameAll(files) => format!("Renaming {}", format::count(files.len(), "item")),
         Request::CreateFolder { name, .. } | Request::CreateFile { name, .. } => {
             format!("Making “{name}”")
         }

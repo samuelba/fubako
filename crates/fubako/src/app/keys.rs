@@ -15,6 +15,8 @@ pub enum Command {
     Home,
     Reload,
     EditPath,
+    /// Looks for files in the folder and below.
+    Search,
     NewTab,
     CloseTab,
     ReopenTab,
@@ -27,6 +29,13 @@ pub enum Command {
     Fullscreen,
     ToggleHidden,
     ToggleSidebar,
+    TogglePreview,
+    /// Opens a second pane, or closes the one not in use.
+    TogglePanes,
+    SwitchPane,
+    /// Copies the selected files to the folder in the other pane.
+    CopyAcross,
+    MoveAcross,
     Show(Mode),
     Zoom(isize),
     ZoomReset,
@@ -82,6 +91,7 @@ pub fn command(key: &Key, physical: Physical, modifiers: Modifiers) -> Option<Co
     match (control, alt, shift) {
         (true, false, false) => Some(match letter {
             'l' => Command::EditPath,
+            'f' => Command::Search,
             'r' => Command::Reload,
             't' => Command::NewTab,
             'w' => Command::CloseTab,
@@ -132,8 +142,10 @@ fn plain(key: Named, shift: bool) -> Option<Command> {
         Named::Delete if shift => Command::Delete,
         Named::Delete => Command::Trash,
         Named::F2 => Command::Rename,
+        Named::F3 => Command::TogglePanes,
         Named::F4 => Command::Terminal,
         Named::F5 => Command::Reload,
+        Named::F6 => Command::SwitchPane,
         Named::F9 => Command::ToggleSidebar,
         Named::F11 => Command::Fullscreen,
         _ => return None,

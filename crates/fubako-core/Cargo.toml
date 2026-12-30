@@ -13,15 +13,19 @@ publish = false
 futures.workspace = true
 gio.workspace = true
 glib.workspace = true
+image.workspace = true
+lofty.workspace = true
 percent-encoding.workspace = true
+png.workspace = true
+resvg.workspace = true
 rustix.workspace = true
 serde.workspace = true
+syntect.workspace = true
+tempfile.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+two-face.workspace = true
 unicode-normalization = "0.1"
-
-[dev-dependencies]
-tempfile.workspace = true
 
 [lints]
 workspace = true

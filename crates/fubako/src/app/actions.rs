@@ -1,5 +1,7 @@
 //! The context menu, and what is behind its entries.
 
+use std::collections::HashSet;
+
 use fubako_core::apps::{self, App as Program};
 use fubako_core::ops::Request;
 use fubako_core::templates::{self, Template};
@@ -157,6 +159,8 @@ impl App {
             view: tab.folder.view,
             show_hidden: self.settings.show_hidden,
             bookmarked: self.is_bookmarked(subject),
+            results: tab.folder.results,
+            across: self.other.map(|_| self.across().is_some()),
         };
         let (items, lookup) = if selection.is_empty() {
             let items = contents::for_folder(&facts, tab.folder.is_empty());
@@ -221,7 +225,7 @@ impl App {
                     return self.start(Request::Duplicate(files), Purpose::Plain);
                 }
             }
-            Command::Compress => return self.ask_archive(&here),
+            Command::Compress => return self.ask_archive(&self.beside()),
             Command::ExtractHere => {
                 let (archives, into) = (self.archives(), None);
                 if !archives.is_empty() {
@@ -299,6 +303,11 @@ impl App {
         let selection = self.tab().folder.selection();
         if selection.is_empty() || into.reachable_path().is_none() {
             return Task::none();
+        }
+        let mut names = HashSet::new();
+        if !selection.iter().all(|entry| names.insert(&entry.name)) {
+            let words = "Files with the same name cannot be in one archive";
+            return self.toast(words.to_owned());
         }
         let asked = compress::Compress::new(&selection, into, self.settings.packing);
         self.show_prompt(Prompt::Compress(asked));

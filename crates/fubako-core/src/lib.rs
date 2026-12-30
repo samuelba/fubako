@@ -3,7 +3,9 @@
 
 pub mod apps;
 pub mod bookmarks;
+pub mod bulk;
 pub mod complete;
+pub mod content;
 pub mod details;
 pub mod entry;
 pub mod error;
@@ -15,8 +17,10 @@ pub mod mount;
 pub mod ops;
 pub mod places;
 pub mod replace;
+pub mod search;
 pub mod sort;
 pub mod templates;
+pub mod thumbs;
 pub mod watch;
 
 pub use entry::{Entry, Kind};

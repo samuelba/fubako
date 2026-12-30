@@ -1,5 +1,6 @@
 //! Copying, moving, renaming and making files.
 
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::fs::Metadata;
 use std::os::unix::ffi::OsStringExt as _;
@@ -473,6 +474,123 @@ impl Work<'_> {
             self.select.push(target);
         }
         Ok(())
+    }
+
+    /// Renames files so that each name is free by the time it is needed.
+    pub(super) fn rename_all(&mut self, files: Vec<(Location, String)>) -> Result<(), Stop> {
+        self.progress.total = Some((files.len() as u64, 0));
+        let places: HashMap<Location, usize> = files
+            .iter()
+            .enumerate()
+            .map(|(index, (file, _))| (file.clone(), index))
+            .collect();
+        let in_the_way = |(file, name): &(Location, String)| {
+            let target = file.parent()?.join(name);
+            places.get(&target).copied()
+        };
+        let next: Vec<Option<usize>> = files.iter().map(in_the_way).collect();
+        let mut files: Vec<Option<(Location, String)>> = files.into_iter().map(Some).collect();
+        for first in 0..files.len() {
+            // Each file here waits for the one after it to make way.
+            let mut waiting = Vec::new();
+            let mut waits = HashSet::new();
+            let mut at = Some(first);
+            let mut circle = false;
+            while let Some(index) = at.filter(|index| files[*index].is_some()) {
+                if !waits.insert(index) {
+                    // One that only waits for itself can go ahead.
+                    circle = waiting.last() != Some(&index);
+                    break;
+                }
+                waiting.push(index);
+                at = next[index];
+            }
+            let mut chain: Vec<(Location, String)> = waiting
+                .into_iter()
+                .rev()
+                .filter_map(|index| files[index].take())
+                .collect();
+            if circle {
+                self.rename_circle(chain)?;
+                continue;
+            }
+            for (file, name) in chain.drain(..) {
+                self.begin(&file);
+                self.rename(&file, &name)?;
+                self.progress.files += 1;
+            }
+        }
+        Ok(())
+    }
+
+    /// Renames files of which each takes the name of the one before it, and the first that of the
+    /// last. That is done for all of them or for none, as one has to be put aside meanwhile.
+    fn rename_circle(&mut self, mut circle: Vec<(Location, String)>) -> Result<(), Stop> {
+        let before = self.moved.len();
+        let Some((last, _)) = circle.last_mut() else {
+            return Ok(());
+        };
+        let Some(aside) = self.step_aside(last)? else {
+            return Ok(());
+        };
+        *last = aside.clone();
+        for (file, name) in circle {
+            self.begin(&file);
+            let already = self.moved.len();
+            let renamed = self.rename(&file, &name);
+            if self.moved.len() == already {
+                self.take_back(before);
+                renamed?;
+                break;
+            }
+            self.progress.files += 1;
+        }
+        self.select.retain(|file| *file != aside);
+        Ok(())
+    }
+
+    /// Gives files their old names again, except the first so many that were moved. Neither
+    /// questions nor a cancellation come between.
+    fn take_back(&mut self, first: usize) {
+        while self.moved.len() > first {
+            let Some((old, new)) = self.moved.pop() else {
+                return;
+            };
+            let back = match (new.path(), old.path(), old.file_name()) {
+                (Some(from), Some(to), _) => rename_local(from, to, false).map(drop),
+                (_, _, Some(name)) => new
+                    .file()
+                    .set_display_name(&name.to_string_lossy(), gio::Cancellable::NONE)
+                    .map(drop)
+                    .map_err(Error::from),
+                _ => return,
+            };
+            if let Err(error) = back {
+                tracing::warn!(%error, file = %new.display(), "a file kept its new name");
+                self.moved.push((old, new));
+                return;
+            }
+            self.select.retain(|file| *file != new);
+        }
+    }
+
+    /// Gives `file` a name nobody waits for, and tells where it is now.
+    fn step_aside(&mut self, file: &Location) -> Result<Option<Location>, Stop> {
+        let (Some(folder), Some(name)) = (file.parent(), file.file_name()) else {
+            return Ok(None);
+        };
+        // Should the program end before it has its new name, this one tells what it is.
+        let start: String = name.to_string_lossy().chars().take(40).collect();
+        let free = (1..1000)
+            .map(|number| format!("Being renamed {number} {start}"))
+            .find(|name| !self.exists(&folder.join(name)));
+        let Some(name) = free else {
+            return Ok(None);
+        };
+        let before = self.moved.len();
+        self.rename(file, &name)?;
+        let moved = self.moved.get(before);
+        Ok(moved.map(|(_, place)| place.clone()))
     }
 
     pub(super) fn create_folder(&mut self, parent: &Location, name: &str) -> Result<(), Stop> {

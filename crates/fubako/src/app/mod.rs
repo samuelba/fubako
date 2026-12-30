@@ -11,6 +11,7 @@ mod files;
 mod folder;
 mod format;
 mod geometry;
+mod glance;
 mod input;
 mod jobs;
 mod keys;
@@ -18,16 +19,20 @@ mod label;
 mod looks;
 mod menu;
 mod opening;
+mod panes;
 mod pathbar;
 mod paths;
 mod pointer;
 #[cfg(test)]
 mod preview;
 mod prompt;
+mod search;
 mod sidebar;
+mod splitter;
 mod style;
 mod tab;
 mod tabs;
+mod thumbs;
 mod typing;
 mod view;
 
@@ -58,11 +63,13 @@ use actions::Offer;
 use archives::Secret;
 use changes::{Confirm, History, Renaming};
 use dragging::{Dragging, Zone};
+use glance::Glance;
 use jobs::Job;
 use keys::Command;
 use menu::Menu;
 use prompt::Prompt;
 use tab::{Tab, Way};
+use thumbs::Thumbs;
 use typing::Typed;
 
 const MIN_SIZE: Size = Size::new(560.0, 400.0);
@@ -84,7 +91,8 @@ pub fn run(
         let display = window::latest()
             .and_then(|id| window::run(id, wayland::display))
             .map(Message::Display);
-        (app, Task::batch([task, raised, display]))
+        let thumbs = Thumbs::start().map(Message::Thumbs);
+        (app, Task::batch([task, raised, display, thumbs]))
     };
     iced::application(boot, App::update, App::view)
         .title(App::title)
@@ -136,9 +144,18 @@ pub enum Message {
     Files(tab::Id, files::Event),
     ShowTab(tab::Id),
     CloseTab(tab::Id),
+    /// Something for the pane that shows this tab, which is in use from now on.
+    InPane(tab::Id, Box<Message>),
+    /// The part of the width the left pane gets.
+    PanesResized(f32),
+    PanesSettled,
     Go(Location),
     OpenTab(Location),
     Path(pathbar::Event),
+    /// What to look for, as typed so far.
+    SearchTyped(String),
+    SearchDone,
+    SearchEnds,
     /// Go where the path bar says.
     PathDone,
     /// What the path asked about with this number turned out to be: a folder, or not.
@@ -217,6 +234,13 @@ pub enum Message {
     CanRun(Box<Entry>, bool),
     /// Something with this name was started, or was not.
     Launched(String, Result<(), String>),
+    Thumbs(thumbs::Event),
+    /// What is in the file the preview turned to with this number.
+    Glanced(u64, glance::Content),
+    /// The border of the preview is dragged to this place in the window.
+    GlanceResized(f32),
+    GlanceSettled,
+    LinkFollowed(String),
 }
 
 #[derive(Debug, Clone)]
@@ -235,6 +259,8 @@ pub struct App {
     theme: Theme,
     tabs: Vec<Tab>,
     current: usize,
+    /// The tab in the pane not in use, if there are two.
+    other: Option<tab::Id>,
     /// The tabs opened from the current one since it is shown.
     behind: usize,
     next_tab: tab::Id,
@@ -247,6 +273,8 @@ pub struct App {
     bookmarks: Vec<Bookmark>,
     sections: Vec<sidebar::Section>,
     home: Location,
+    thumbs: Thumbs,
+    glance: Glance,
     /// The pictures of the user's own folders.
     special: HashMap<Location, Art>,
     toast: Option<Toast>,
@@ -322,6 +350,7 @@ impl App {
             theme: style::theme(palette),
             tabs: Vec::new(),
             current: 0,
+            other: None,
             behind: 0,
             next_tab: 0,
             closed: Vec::new(),
@@ -332,6 +361,8 @@ impl App {
             view_changes: 0,
             bookmarks: Vec::new(),
             sections: sidebar::sections(&[]),
+            thumbs: Thumbs::default(),
+            glance: Glance::default(),
             special: special_folders(),
             toast: None,
             toasts: 0,
@@ -373,7 +404,16 @@ impl App {
     }
 
     fn title(&self) -> String {
-        self.name_of(self.tab().location())
+        self.title_of(self.tab())
+    }
+
+    /// What the title and the tab strip call a tab.
+    fn title_of(&self, tab: &Tab) -> String {
+        let name = self.name_of(tab.location());
+        match tab.search().filter(|_| tab.folder.results) {
+            Some(search) => format!("“{}” in {name}", search.text.trim()),
+            None => name,
+        }
     }
 
     /// What tabs and the title call `location`.
@@ -429,7 +469,40 @@ impl App {
 
     fn update(&mut self, message: Message) -> Task<Message> {
         let before = self.locked();
-        let task = self.take_in(message);
+        let task = match message {
+            Message::Thumbs(event) => {
+                self.thumbs.update(event);
+                Task::none()
+            }
+            Message::Glanced(number, content) => {
+                self.glance_found(number, content);
+                Task::none()
+            }
+            Message::GlanceResized(border) => {
+                self.glance_resized(border);
+                Task::none()
+            }
+            Message::GlanceSettled => {
+                self.save_glance_width();
+                Task::none()
+            }
+            Message::LinkFollowed(link) => self.follow_link(&link),
+            Message::PanesResized(share) => {
+                self.settings.pane_share = share;
+                Task::none()
+            }
+            Message::PanesSettled => {
+                let share = self.settings.pane_share;
+                self.settings.change(|settings| settings.pane_share = share);
+                Task::none()
+            }
+            Message::InPane(id, message) => {
+                self.use_pane_of(id);
+                self.take_in(*message)
+            }
+            message => self.take_in(message),
+        };
+        let task = Task::batch([task, self.fetch_thumbs(), self.follow_selection()]);
         let now = self.locked();
         if now.is_some() && now != before {
             // The field is on top now, perhaps after another dialog was closed.
@@ -464,7 +537,7 @@ impl App {
             }
             Message::Files(id, event) => return self.files_event(id, event),
             Message::ShowTab(id) => {
-                if let Some(index) = self.tabs.iter().position(|tab| tab.id == id) {
+                if let Some(index) = self.index_of(id) {
                     self.show_tab(index);
                 }
             }
@@ -562,6 +635,9 @@ impl App {
             Message::Dismissed => self.dismiss(),
             Message::NameEdited(name) => self.name_edited(name),
             Message::NameDone => return self.finish_rename(),
+            Message::SearchTyped(text) => return self.search_typed(text),
+            Message::SearchDone => return self.search_done(),
+            Message::SearchEnds => return self.end_search(),
             message => return self.update_actions(message),
         }
         Task::none()
@@ -598,30 +674,30 @@ impl App {
                 return tab.reload().map(move |event| Message::Tab(id, event));
             }
             Command::EditPath => return self.edit_path(None),
-            Command::NewTab => {
-                let location = self.tab().location().clone();
-                return self.open_tab(location);
-            }
-            Command::CloseTab => return self.close_tab(self.tab().id),
-            Command::ReopenTab => {
-                if let Some(location) = self.closed.pop() {
-                    return self.open_tab(location);
-                }
-            }
-            Command::NextTab => self.show_tab((self.current + 1) % self.tabs.len()),
-            Command::PreviousTab => {
-                self.show_tab((self.current + self.tabs.len() - 1) % self.tabs.len());
-            }
-            Command::Tab(index) => self.show_tab(index),
+            Command::Search => return self.begin_search(),
+            Command::NewTab
+            | Command::CloseTab
+            | Command::ReopenTab
+            | Command::NextTab
+            | Command::PreviousTab
+            | Command::Tab(_)
+            | Command::TogglePanes
+            | Command::SwitchPane
+            | Command::CopyAcross
+            | Command::MoveAcross => return self.tab_command(command),
             Command::NewWindow => return self.open_window(&self.tab().location().clone()),
             Command::Quit => {
                 return window::latest().and_then(|id| Task::done(Message::CloseRequested(id)));
             }
             Command::Fullscreen => return toggle_fullscreen(),
-            Command::ToggleHidden => self.toggle_hidden(),
+            Command::ToggleHidden => return self.toggle_hidden(),
             Command::ToggleSidebar => {
                 let sidebar = !self.settings.sidebar;
                 self.settings.change(|settings| settings.sidebar = sidebar);
+            }
+            Command::TogglePreview => {
+                let preview = !self.settings.preview;
+                self.settings.change(|settings| settings.preview = preview);
             }
             Command::Show(mode) => {
                 let view = self.tab().folder.view;
@@ -666,6 +742,8 @@ impl App {
             Command::Escape => {
                 if self.typed.is_some() {
                     self.end_typing();
+                } else if self.tab().search().is_some() {
+                    return self.end_search();
                 } else {
                     self.tab_mut().folder.clear_selection();
                 }

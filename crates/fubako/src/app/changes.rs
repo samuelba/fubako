@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 
 use fubako_core::Location;
+use fubako_core::bulk::File;
 use fubako_core::entry::split_extension;
 use fubako_core::ops::{Answer, Change, Choice, Done, Remedy, Request, names};
 use iced::widget::{Id, operation};
@@ -12,7 +13,9 @@ use unicode_segmentation::UnicodeSegmentation as _;
 use super::archives::Secret;
 use super::jobs::{self, Job, Purpose, Question, Work};
 use super::keys::Command;
-use super::{App, Message, Toast, format, tab};
+use super::prompt::Prompt;
+use super::prompt::rename::{self, Rename};
+use super::{App, Message, Toast, format, search, tab};
 use crate::desktop::uri_list::Copied;
 use crate::work;
 
@@ -79,17 +82,23 @@ impl History {
 impl App {
     /// The selected files themselves, not where links or lists lead.
     pub(super) fn selected_files(&self) -> Vec<Location> {
-        let selection = self.tab().folder.selection();
-        selection
-            .into_iter()
-            .map(|entry| entry.location.clone())
-            .collect()
+        let folder = &self.tab().folder;
+        let selection = folder.selection().into_iter();
+        let files = selection.map(|entry| entry.location.clone()).collect();
+        if folder.results {
+            search::outermost(files)
+        } else {
+            files
+        }
     }
 
     pub(super) fn change(&mut self, command: Command) -> Task<Message> {
         let here = self.tab().location().clone();
         let files = self.selected_files();
         match command {
+            Command::Paste | Command::NewFolder if self.tab().folder.results => {
+                return self.toast("End the search first (Esc)".to_owned());
+            }
             Command::Paste => return self.paste(here),
             Command::Undo => return self.revert(Purpose::Undo),
             Command::Redo => return self.revert(Purpose::Redo),
@@ -99,7 +108,8 @@ impl App {
             Command::Copy => return self.copy_files(files, false),
             Command::Cut => return self.copy_files(files, true),
             Command::MakeLink => {
-                return self.start(Request::Link { files, into: here }, Purpose::Plain);
+                let into = self.beside();
+                return self.start(Request::Link { files, into }, Purpose::Plain);
             }
             // What is in the trash can only go for good.
             Command::Trash if !here.is_trash() => {
@@ -218,6 +228,11 @@ impl App {
             };
             tasks.push(self.toast_with(words.to_owned(), Some((action, command))));
         }
+        if let Some(change) = &done.change {
+            for tab in &mut self.tabs {
+                tab.follow(change);
+            }
+        }
         self.history.record(done.change, done.lasting, job.purpose);
         // Something else may have been copied since.
         let still = match &self.device {
@@ -227,11 +242,11 @@ impl App {
         if job.purpose == Purpose::PasteCut && !done.cancelled && still {
             self.forget_cut();
         }
-        // Servers do not tell when something changes.
+        // Servers do not tell when something changes, and nobody watches all that was searched.
         for tab in self
             .tabs
             .iter_mut()
-            .filter(|tab| !tab.location().is_local())
+            .filter(|tab| !tab.location().is_local() || tab.folder.results)
         {
             let id = tab.id;
             tasks.push(tab.refresh().map(move |event| Message::Tab(id, event)));
@@ -241,6 +256,7 @@ impl App {
         // An open menu is for the files selected now.
         if job.started.elapsed() < STILL_THERE
             && self.menu.is_none()
+            && !self.tab().folder.results
             && made.is_some_and(|made| made.parent().as_ref() == Some(&here))
         {
             if job.purpose == Purpose::Create {
@@ -248,6 +264,12 @@ impl App {
             }
             self.tab_mut().folder.await_files(done.select);
             tasks.push(self.name_made());
+        } else if let Some(other) = self.other
+            && let Some(tab) = self.find_tab(other)
+            && !tab.folder.results
+            && made.is_some_and(|made| made.parent().as_ref() == Some(tab.location()))
+        {
+            tab.folder.await_files(done.select);
         }
         Task::batch(tasks)
     }
@@ -489,12 +511,12 @@ impl App {
     fn begin_rename(&mut self) -> Task<Message> {
         let tab = self.tab();
         let selection = tab.folder.selection();
-        let [entry] = selection.as_slice() else {
-            return Task::none();
-        };
         if tab.location().is_trash() {
             return Task::none();
         }
+        let [entry] = selection.as_slice() else {
+            return self.ask_names();
+        };
         let stem = entry.stem().graphemes(true).count();
         self.renaming = Some(Renaming {
             tab: tab.id,
@@ -507,12 +529,33 @@ impl App {
         operation::focus(name_field()).chain(operation::select_range(name_field(), 0, stem))
     }
 
+    /// Asks for new names for all selected files.
+    fn ask_names(&mut self) -> Task<Message> {
+        let chosen: HashSet<Location> = self.selected_files().into_iter().collect();
+        let folder = &self.tab().folder;
+        let selection = folder.selection().into_iter();
+        let files: Vec<File> = selection
+            .filter(|entry| chosen.contains(&entry.location))
+            .map(File::from)
+            .collect();
+        if files.is_empty() {
+            return Task::none();
+        }
+        let others = folder.entries().iter();
+        let taken = others
+            .filter(|entry| !chosen.contains(&entry.location))
+            .map(|entry| (entry.location.parent(), entry.name.clone()))
+            .collect();
+        self.show_prompt(Prompt::Rename(Box::new(Rename::new(files, taken))));
+        operation::focus(rename::field(rename::Mode::Replace))
+    }
+
     pub(super) fn name_edited(&mut self, text: String) {
         let Some(renaming) = &mut self.renaming else {
             return;
         };
         let folder = &self.tabs[self.current].folder;
-        let taken = text != renaming.old && folder.has_name(&text);
+        let taken = text != renaming.old && folder.is_taken(&renaming.file, &text);
         renaming.error = names::objection(&text)
             .or_else(|| taken.then_some("Something with that name already exists"))
             .map(str::to_owned);

@@ -1,6 +1,7 @@
 //! Sizes, dates and counts in words.
 
 use fubako_core::Entry;
+use fubako_core::details::Amount;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ToSpan as _, Zoned};
@@ -38,6 +39,47 @@ pub fn duration(seconds: u64) -> String {
 pub fn count(count: usize, noun: &str) -> String {
     let s = if count == 1 { "" } else { "s" };
     format!("{} {noun}{s}", grouped(count))
+}
+
+/// How much is in some files, or `inside` a single one, as `3.2 MB in 4 files and 1 folder`.
+/// More may follow if it is not `whole` yet.
+pub fn amount(amount: Amount, inside: bool, whole: bool) -> String {
+    let Amount {
+        files,
+        folders,
+        bytes,
+        closed,
+    } = amount;
+    let size = size(bytes);
+    let mut words = if inside && folders == 0 {
+        size
+    } else {
+        // A single folder is not in itself.
+        let folders = folders - u64::from(inside);
+        let count = |number, noun| count(usize::try_from(number).unwrap_or(usize::MAX), noun);
+        format!(
+            "{size} in {} and {}",
+            count(files, "file"),
+            count(folders, "folder")
+        )
+    };
+    if closed > 0 {
+        words.push_str(", without what you may not read");
+    }
+    if !whole {
+        words.push_str(" so far…");
+    }
+    words
+}
+
+/// The length of music, as `3:07` or `1:02:45`.
+pub fn clock(seconds: u64) -> String {
+    let (hours, minutes, seconds) = (seconds / 3600, seconds % 3600 / 60, seconds % 60);
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes}:{seconds:02}")
+    }
 }
 
 fn grouped(count: usize) -> String {

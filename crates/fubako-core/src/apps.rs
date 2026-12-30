@@ -103,6 +103,14 @@ pub fn open(file: &Location, token: Option<&str>) -> Result<()> {
     )?)
 }
 
+/// Opens a web or mail address in the program the desktop has for it.
+pub fn open_address(address: &str, token: Option<&str>) -> Result<()> {
+    Ok(gio::AppInfo::launch_default_for_uri(
+        address,
+        Some(&context(token)),
+    )?)
+}
+
 /// Makes the program with this `id` the usual one for a MIME type.
 pub fn make_default(id: &str, content_type: &str) -> Result<()> {
     Ok(find(id)?.set_as_default_for_type(content_type)?)

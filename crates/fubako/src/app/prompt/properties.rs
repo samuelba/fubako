@@ -212,33 +212,7 @@ impl Properties {
     }
 
     fn size(&self) -> String {
-        let Amount {
-            files,
-            folders,
-            bytes,
-            closed,
-        } = self.amount;
-        let size = format::size(bytes);
-        let mut words = if self.files.len() == 1 && folders == 0 {
-            size
-        } else {
-            // A single folder is not in itself.
-            let inside = folders - u64::from(self.files.len() == 1 && folders > 0);
-            let count =
-                |count, noun| format::count(usize::try_from(count).unwrap_or(usize::MAX), noun);
-            format!(
-                "{size} in {} and {}",
-                count(files, "file"),
-                count(inside, "folder")
-            )
-        };
-        if closed > 0 {
-            words.push_str(", without what you may not read");
-        }
-        if !self.counted {
-            words.push_str(" so far…");
-        }
-        words
+        format::amount(self.amount, self.files.len() == 1, self.counted)
     }
 
     /// Who may do what, for one file that is not a link.

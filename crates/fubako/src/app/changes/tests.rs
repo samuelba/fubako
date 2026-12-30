@@ -294,7 +294,7 @@ async fn a_drop_goes_into_the_folder_it_is_over() {
     let over = |spot| Message::Files(id, crate::app::files::Event::Over(spot));
     let _ = app.update(over(Some(Spot::File(sub.unwrap()))));
     let zone = app.drag.as_ref().unwrap().zone();
-    assert_eq!(zone, Some(Zone::Files(Spot::File(sub.unwrap()))));
+    assert_eq!(zone, Some(Zone::Files(id, Spot::File(sub.unwrap()))));
     // Coming to the sidebar is told before leaving the files.
     let place = Location::local(from.path());
     let _ = app.update(Message::DraggedOver(Zone::Side(0, 0), Some(place)));
@@ -303,7 +303,11 @@ async fn a_drop_goes_into_the_folder_it_is_over() {
     assert_eq!(drag.zone(), None, "the file is there already");
     let _ = app.update(over(Some(Spot::File(1 - sub.unwrap()))));
     let zone = app.drag.as_ref().unwrap().zone();
-    assert_eq!(zone, Some(Zone::Files(Spot::Folder)), "files hold no files");
+    assert_eq!(
+        zone,
+        Some(Zone::Files(id, Spot::Folder)),
+        "files hold no files"
+    );
 
     let _ = app.update(Message::Transfer(Transfer::Dropped {
         files,

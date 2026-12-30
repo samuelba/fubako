@@ -14,6 +14,7 @@ const FILE: &str = "settings.ron";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+#[allow(clippy::struct_excessive_bools)] // each is a choice of its own
 pub struct Settings {
     pub appearance: Appearance,
     /// How a folder looks until it is changed there.
@@ -22,6 +23,13 @@ pub struct Settings {
     pub remember_views: bool,
     pub show_hidden: bool,
     pub sidebar: bool,
+    /// What is in the selected file shows beside the files.
+    pub preview: bool,
+    pub preview_width: f32,
+    /// The part of the width the left of two panes gets.
+    pub pane_share: f32,
+    /// Files show what is in them in place of an icon.
+    pub thumbnails: bool,
     pub typing: Typing,
     pub terminal: Terminal,
     /// The kind of archive made last.
@@ -38,6 +46,10 @@ impl Default for Settings {
             remember_views: true,
             show_hidden: false,
             sidebar: true,
+            preview: false,
+            preview_width: 320.0,
+            pane_share: 0.5,
+            thumbnails: true,
             typing: Typing::default(),
             terminal: Terminal::default(),
             packing: Packing::default(),
