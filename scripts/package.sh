@@ -9,6 +9,7 @@ bundle="fubako-$version-$(uname -m)-linux"
 cargo build --release --locked -p fubako
 mkdir -p "dist/$bundle/packaging"
 cp "${CARGO_TARGET_DIR:-target}/release/fubako" README.md LICENSE "dist/$bundle/"
+scripts/notices.py >"dist/$bundle/THIRD-PARTY.md"
 cp -R packaging/. "dist/$bundle/packaging/"
 tar -C dist -czf "dist/$bundle.tar.gz" "$bundle"
 rm -r -- "dist/${bundle:?}"

@@ -1,6 +1,20 @@
-# Fubako
+<h1 align="center">Fubako</h1>
 
-A file manager for Linux. 文箱 (*fubako*) is a lacquered box for letters and documents.
+<p align="center">
+  <img src="docs/logo.svg" width="96" alt="Fubako logo">
+</p>
+
+<p align="center">
+  <a href="https://github.com/samuelba/fubako/actions/workflows/ci.yml"><img src="https://github.com/samuelba/fubako/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/samuelba/fubako/releases/latest"><img src="https://img.shields.io/github/v/release/samuelba/fubako" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/samuelba/fubako" alt="License"></a>
+</p>
+
+Fubako (文箱, a lacquered box for letters and documents) is a file manager for Linux, made for
+COSMIC, GNOME and KDE on Wayland. Click through the path or type it with completion. Start typing
+in a folder, and it jumps to the file in *that* folder instead of searching all of them.
+
+![Fubako's window: places, bookmarks and devices on the left, a folder of files with thumbnails and the sync status of each in the middle, and a preview of the selected photo on the right](docs/screenshots/window.webp)
 
 ## Install
 
@@ -8,5 +22,145 @@ A file manager for Linux. 文箱 (*fubako*) is a lacquered box for letters and d
 curl -fsSL https://github.com/samuelba/fubako/releases/latest/download/install.sh | sh
 ```
 
-It goes to `~/.local/bin`, without sudo. To open all folders with it, run `fubako default set`;
-`fubako default unset` gives them back to the file manager from before.
+This installs Fubako for your user, without sudo, to `~/.local/bin/fubako`, with its desktop entry
+and icons. It runs on x86_64 and aarch64. With [minisign](https://jedisct1.github.io/minisign/) or
+rsign installed, the script also checks the release's signature. To uninstall:
+
+```sh
+curl -fsSL https://github.com/samuelba/fubako/releases/latest/download/install.sh | sh -s -- --uninstall
+```
+
+Some things need packages that most desktops bring along:
+
+| For | Fedora | Debian and Ubuntu |
+|---|---|---|
+| The trash, drives, SFTP, WebDAV, opening as root | `gvfs` | `gvfs-backends` |
+| Windows shares | `gvfs-smb` | `gvfs-backends` |
+| Phones | `gvfs-mtp` | `gvfs-backends` |
+| RAR archives | `unar` | `unar` |
+| ISO, CAB, RPM and other archives | `7zip` | `7zip` |
+
+### As the default
+
+```sh
+fubako default set      # folders open in Fubako
+fubako default unset    # and again in what opened them before
+```
+
+The switch under **Settings → Default App** does the same. It also answers other programs that
+show a file in its folder, such as a browser's downloads, unless another file manager that is
+running does so already.
+
+COSMIC always starts its own file manager for that last part. **Stand in for COSMIC Files** puts a
+script named `cosmic-files` in `~/.local/bin` that starts Fubako instead. It is off unless you turn
+it on, never replaces a file that is there, and needs `~/.local/bin` to come first on the `PATH`.
+
+### Updates
+
+Once a day, Fubako asks GitHub whether there is a new release, and an hour later again if there was
+no answer. When there is one, a notice offers
+**Update**, which installs it after checking that it is signed with the release key, then
+**Restart**. Turn the daily look off under **Settings → About**.
+
+## What it does
+
+| | |
+|---|---|
+| **Path** | Breadcrumbs that turn into a text field with Ctrl+L, a click beside them, or by typing `/` or `~`. It completes names, knows `~`, `$HOME` and addresses such as `smb://nas/photos`, and Tab accepts. The path of a file opens its folder and selects it. |
+| **Typing** | Jumps to the first file whose name matches, in this folder only. ↑ and ↓ go through the others, Enter opens, Esc ends it. A setting shows only the matching files instead. |
+| **Search** | Ctrl+F looks through the folder and everything below it, and shows what it finds as it goes. |
+| **Views** | Icons or a list, tabs, and two panes with F3. Each folder keeps the look you gave it. |
+| **Files** | Copying, moving and deleting run in the background, with progress, and ask what to do when a name is taken. Copying, moving, renaming and the trash can be undone. Select several files and press F2 to rename them all, with a preview of the new names. |
+| **Preview** | Space shows the selected file: pictures, text with colors, Markdown, music tags, what is in an archive, how large a folder is, and the thumbnails of videos, PDFs and documents. |
+| **Archives** | Compress to zip, 7z or tar, with a password for the first two. Extract here or to a folder, also RAR, ISO and others if a program for them is installed. |
+| **Network** | Windows shares, SFTP, WebDAV and FTP, with the login kept in the keyring if you like. Drives and phones are in the sidebar. |
+| **Syncthing** | A badge on each file and folder: up to date, syncing, waiting, failed, paused, ignored or only here. The context menu rescans or pauses a folder. It finds the Syncthing of your user by itself. |
+| **Terminal** | F4 opens yours in the folder: Dropshade, COSMIC Terminal, Ptyxis, GNOME Terminal, Konsole, Ghostty, Kitty, Alacritty, WezTerm or a command of your own. |
+| **Root** | **Open as Root** opens the folder in a tab with a warning, after asking for the password. The window itself never runs as root. |
+| **Your own entries** | Add programs to the context menu, for certain kinds of files if you wish. They start without a shell, and commands that hand a file name to one, such as `sh -c {file}`, are refused. |
+
+Bookmarks are shared with Nemo, Nautilus and the file dialogs of GTK. Copy, cut and drag files to
+and from other programs.
+
+![Two panes in the light scheme: icons on the left, a list on the right with the context menu of a document](docs/screenshots/panes.webp)
+
+### Keys
+
+| Key | Does |
+|---|---|
+| Ctrl+L, `/`, `~` | Type a path |
+| Any letter | Jump to a file in this folder |
+| Ctrl+F | Search below this folder |
+| Space | Preview |
+| Alt+← → ↑, Backspace | Back, forward, up |
+| Alt+Home | Home |
+| Ctrl+T, Ctrl+W, Ctrl+Shift+T | New tab, close it, open it again |
+| Ctrl+Tab, Alt+1 … 9 | Go to another tab |
+| Ctrl+Enter | Open in a tab |
+| F3, F6 | Two panes, go to the other one |
+| Ctrl+1, Ctrl+2 | Icons, list |
+| Ctrl++, Ctrl+−, Ctrl+0 | Larger, smaller, as before |
+| Ctrl+H | Hidden files |
+| F2 | Rename |
+| Del, Shift+Del | Trash, delete for good |
+| Ctrl+Z, Ctrl+Y | Undo, redo |
+| Ctrl+M | Make a link |
+| Ctrl+Shift+C | Copy the path |
+| Ctrl+Shift+N | New folder |
+| Ctrl+D | Bookmark this folder |
+| F4 | Terminal |
+| F9 | Sidebar |
+| Alt+Enter | Properties |
+| Menu, Shift+F10 | Context menu |
+| Ctrl+, | Settings |
+
+### From a terminal
+
+```sh
+fubako                              # your home folder
+fubako ~/Downloads smb://nas/photos # each in a tab
+fubako --select report.pdf          # selected in its folder
+```
+
+## Where things are kept
+
+Settings are in `~/.config/fubako`, the looks of folders and the like in `~/.local/state/fubako`.
+Thumbnails go to `~/.cache/thumbnails`, which all file managers share. Fubako sends nothing about
+you or your files anywhere: the daily look for updates is the only request it makes by itself.
+
+## Build from source
+
+Install Rust (the stable toolchain) and the development files for xkbcommon, Wayland and GLib
+(`libxkbcommon-devel wayland-devel glib2-devel` on Fedora, `libxkbcommon-dev libwayland-dev
+libglib2.0-dev` on Debian and Ubuntu), then:
+
+```sh
+cargo build --release
+./target/release/fubako
+```
+
+| Crate | What it holds |
+|---|---|
+| `fubako` | The window (iced), the command line, settings and desktop integration |
+| `fubako-core` | Folders, file operations, undo, search, thumbnails, bookmarks and mounts |
+| `fubako-archive` | Reading, extracting and making archives |
+| `fubako-sync` | The status of synced files, from Syncthing |
+| `fubako-ui` | Design tokens, controls and the pictures of files |
+| `fubako-update` | Release checks and signed self-updates |
+
+`cargo test --workspace` runs the tests, all in temporary folders. `FUBAKO_PREVIEW=<folder> cargo
+test -p fubako preview` also writes pictures of the window, drawn without a display, to that folder.
+Some parts are tested against the real thing, away from your own files and servers:
+
+| Script | Tests |
+|---|---|
+| `scripts/test-smb.sh` | Windows shares, with a Samba server in a container |
+| `scripts/test-syncthing.sh` | Syncthing, with two that know only each other |
+| `scripts/test-root.sh` | Changing files as root, in a container |
+| `scripts/test-install.sh` | The installer, with made-up releases |
+| `scripts/gnome-session.sh` | Runs a command in a GNOME session of its own |
+
+## License
+
+MIT, see [LICENSE](LICENSE). The icons in `assets/icons` are from [Lucide](https://lucide.dev)
+(ISC). `THIRD-PARTY.md` in each release lists everything else that is built in.

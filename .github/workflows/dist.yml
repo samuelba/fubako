@@ -9,6 +9,9 @@ on:
       - Cargo.lock
       - crates/fubako/Cargo.toml
       - packaging/**
+      - assets/icons/LICENSE.txt
+      - crates/fubako-core/examples/notices.rs
+      - scripts/notices.py
       - scripts/package.sh
       - .github/workflows/dist.yml
   workflow_dispatch:

@@ -333,7 +333,7 @@ fn password_for<'a>(
     let (words, tone) = if wrong {
         ("That password is wrong.", palette.warning)
     } else {
-        ("It opens with a password.", palette.accent)
+        ("It opens with a password.", palette.accent_text)
     };
     let icon = (Icon::Lock, tone);
     dialog(

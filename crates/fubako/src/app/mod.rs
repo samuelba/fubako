@@ -32,6 +32,8 @@ mod release;
 mod search;
 mod settings;
 mod sidebar;
+#[cfg(test)]
+mod speed;
 mod splitter;
 mod style;
 mod sync;

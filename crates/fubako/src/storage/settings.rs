@@ -192,6 +192,14 @@ impl Settings {
         }
     }
 
+    /// The release that was skipped, maybe in another window.
+    pub fn refresh_skipped(&mut self) {
+        let kept = paths::config(FILE).and_then(|path| store::read::<Self>(&path));
+        if let Some(kept) = kept {
+            self.skipped = kept.skipped;
+        }
+    }
+
     fn take_over(&mut self, kept: Self) {
         *self = Self {
             view: self.view,

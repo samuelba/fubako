@@ -435,7 +435,13 @@ impl<Message> Files<'_, Message> {
         let (labels, view) = (scene.labels, scene.view);
         labels.draw(renderer, &entry.name, setting, name, color, view);
         if list {
-            self.draw_details(renderer, scene, entry, cell);
+            self.draw_details(
+                renderer,
+                scene,
+                entry,
+                cell,
+                self.folder.is_selected(position),
+            );
         }
     }
 
@@ -530,13 +536,19 @@ impl<Message> Files<'_, Message> {
         scene: &Scene<'_>,
         entry: &Entry,
         cell: Rectangle,
+        selected: bool,
     ) {
         let setting = Setting {
             size: 12.0,
             align: Alignment::Left,
             lines: 1,
         };
-        let color = self.palette.muted;
+        // Muted text cannot be read well on the tint of selected files.
+        let color = if selected {
+            self.palette.text
+        } else {
+            self.palette.muted
+        };
         let mut x = cell.x;
         for (column, width) in &scene.columns {
             if *column != Column::Name {

@@ -184,10 +184,10 @@ impl Rename {
         let fields =
             column![row(modes).spacing(space::XS), fields, self.list(palette)].spacing(space::M);
         let (tone, words) = match (self.objections(), self.changes()) {
-            (0, 0) => (palette.accent, "No name changes yet.".to_owned()),
+            (0, 0) => (palette.accent_text, "No name changes yet.".to_owned()),
             (0, changes) => {
                 let of = format!("{changes} of {}", format::count(self.files.len(), "name"));
-                (palette.accent, format!("{of} will change."))
+                (palette.accent_text, format!("{of} will change."))
             }
             (wrong, _) => {
                 let words = format!("{} not possible.", format::count(wrong, "name"));

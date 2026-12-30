@@ -3,7 +3,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use iced::overlay::menu;
-use iced::widget::{button, container, pick_list, row, svg, text, tooltip};
+use iced::widget::{button, container, pick_list, svg, text, tooltip};
 use iced::{Background, Border, Color, Element, Length, Shadow, Vector};
 
 use crate::icon::Icon;
@@ -134,57 +134,13 @@ pub fn ghost(
     }
 }
 
-/// A labeled button for the main action.
-pub fn primary_button<'a, Message: Clone + 'a>(
-    icon: Icon,
-    label: &'a str,
-    palette: Palette,
-    on_press: Message,
-) -> Element<'a, Message> {
-    let glyph = svg(icon.handle())
-        .width(ICON)
-        .height(ICON)
-        .style(move |_, _| svg::Style {
-            color: Some(palette.on_accent),
-        });
-    button(
-        container(
-            row![glyph, text(label).size(14)]
-                .spacing(space::S)
-                .align_y(iced::Alignment::Center),
-        )
-        .center_y(Length::Fill),
-    )
-    .height(CONTROL)
-    .padding([0.0, space::M])
-    .on_press(on_press)
-    .style(move |_, status| {
-        let background = match status {
-            button::Status::Hovered => mix(palette.accent, Color::WHITE, 0.12),
-            button::Status::Pressed => mix(palette.accent, Color::BLACK, 0.12),
-            _ => palette.accent,
-        };
-        button::Style {
-            background: Some(Background::Color(background)),
-            text_color: palette.on_accent,
-            border: Border {
-                radius: radius::CONTROL.into(),
-                ..Border::default()
-            },
-            shadow: Shadow::default(),
-            snap: true,
-        }
-    })
-    .into()
-}
-
 /// A labeled button for the choice most will take.
 pub fn accent_button<'a, Message: Clone + 'a>(
     label: &'a str,
     palette: Palette,
     on_press: Message,
 ) -> Element<'a, Message> {
-    filled_button(label, palette.accent, palette.on_accent, on_press)
+    filled_button(label, palette.accent_fill, palette.on_accent, on_press)
 }
 
 /// A labeled button for what cannot be taken back.
@@ -209,8 +165,8 @@ fn filled_button<'a, Message: Clone + 'a>(
         .on_press(on_press)
         .style(move |_, status| button::Style {
             background: Some(Background::Color(match status {
-                button::Status::Hovered => mix(fill, Color::WHITE, 0.12),
-                button::Status::Pressed => mix(fill, Color::BLACK, 0.12),
+                button::Status::Hovered => mix(fill, Color::BLACK, 0.08),
+                button::Status::Pressed => mix(fill, Color::BLACK, 0.16),
                 _ => fill,
             })),
             text_color: on_fill,
@@ -323,7 +279,7 @@ where
             },
             text_color: palette.text,
             selected_text_color: palette.on_accent,
-            selected_background: Background::Color(palette.accent),
+            selected_background: Background::Color(palette.accent_fill),
             shadow: Shadow::default(),
         })
         .into()
@@ -451,7 +407,6 @@ mod tests {
             let theme = iced::Theme::Dark;
             let _: Element<'_, ()> = icon_button(Icon::Search, "Search", palette, true, Some(()));
             let _: Element<'_, ()> = small_icon_button(Icon::Copy, "Copy", palette, None);
-            let _: Element<'_, ()> = primary_button(Icon::Search, "Search", palette, ());
             let _: Element<'_, ()> = secondary_button("Cancel", palette, ());
             let _: Element<'_, ()> = pill("Up", true, palette, ());
             let _: Element<'_, ()> = small_pick_list(vec![1, 2], 1, "10", palette, |_| ());

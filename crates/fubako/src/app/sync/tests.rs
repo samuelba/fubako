@@ -374,6 +374,11 @@ pub fn syncing(palette: Palette) -> App {
         Status::Ignored,
         Status::Local,
     ];
+    syncing_as(palette, &ALL)
+}
+
+/// The files have these states, one after another and again from the first.
+pub fn syncing_as(palette: Palette, states: &[Status]) -> App {
     let mut app = demo(palette);
     let mut srv = folder("srv", Path::new("/srv"));
     srv.name = "Documents".to_owned();
@@ -395,7 +400,7 @@ pub fn syncing(palette: Palette) -> App {
     let files = &app.tab().folder;
     let files = (0..files.len()).map(|position| &files.entry(position).location);
     let found = files
-        .zip(ALL.into_iter().cycle())
+        .zip(states.iter().copied().cycle())
         .map(|(location, status)| Found {
             location: location.clone(),
             spot: Ok(Some(spot(

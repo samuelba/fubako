@@ -555,7 +555,7 @@ impl App {
         let color = widget::distinct(palette.text, &words);
         let mut content = row![text(words).size(13).color(color)].align_y(Alignment::Center);
         if let Some((label, command)) = action {
-            let action = button(text(label).size(13).color(palette.accent))
+            let action = button(text(label).size(13).color(palette.accent_text))
                 .padding([2.0, space::S])
                 .style(widget::ghost(palette, None))
                 .on_press(Message::Command(command));

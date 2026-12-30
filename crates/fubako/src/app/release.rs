@@ -211,6 +211,7 @@ impl App {
         }
         self.release.stage = match found {
             Ok(Some(version)) => {
+                self.settings.refresh_skipped();
                 let skipped = self.settings.skipped.as_deref();
                 self.release.dismissed = skipped == Some(&*version.to_string());
                 Stage::Out(version)
@@ -334,7 +335,7 @@ impl App {
             Stage::Installed(_) => ("Restart", Step::Restart),
             _ => return Space::new().into(),
         };
-        button(text(label).size(13).color(palette.accent))
+        button(text(label).size(13).color(palette.accent_text))
             .padding([2.0, space::S])
             .style(widget::ghost(palette, Some(palette.surface[2])))
             .on_press(Message::Release(step))

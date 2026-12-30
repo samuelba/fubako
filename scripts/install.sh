@@ -20,7 +20,7 @@ set -eu
 repo="https://github.com/samuelba/fubako"
 app_id="dev.samuelba.Fubako"
 # The same as in packaging/minisign.pub.
-public_key="RWRzqpE1aYdriiexLp8bGKlOfABH7lJzf5DyeOIS+bdHi6OgvWHuUiWX"
+public_key="RWRFIBrU+pO6rJDbpcvZR8I4nHPBKcnH21TGKrMJktiyzcyTVAQ0Zcuu"
 bin_dir="${XDG_BIN_HOME:-$HOME/.local/bin}"
 data_dir="${XDG_DATA_HOME:-$HOME/.local/share}"
 config_dir="${XDG_CONFIG_HOME:-$HOME/.config}"

@@ -26,6 +26,8 @@ pub mod radius {
 
 /// Shu, the vermilion of a hanko seal.
 pub const SHU: Color = rgb(0xe4, 0x57, 0x2e);
+/// The same with more pigment, which light text can be read on.
+const SHU_DEEP: Color = rgb(0xc8, 0x45, 0x1f);
 /// The amber glow of a firefly: something new or waiting.
 pub const GLOW: Color = rgb(0xff, 0xc8, 0x61);
 
@@ -47,6 +49,10 @@ pub struct Palette {
     pub text: Color,
     pub muted: Color,
     pub accent: Color,
+    /// The accent for small text.
+    pub accent_text: Color,
+    /// The accent as the ground of a label.
+    pub accent_fill: Color,
     /// Text and icons on the accent.
     pub on_accent: Color,
     pub success: Color,
@@ -69,9 +75,11 @@ impl Palette {
         text: rgb(0xe6, 0xe8, 0xee),
         muted: rgb(0x9a, 0xa1, 0xae),
         accent: SHU,
+        accent_text: rgb(0xf4, 0x7a, 0x55),
+        accent_fill: SHU_DEEP,
         on_accent: rgb(0xff, 0xf8, 0xf2),
         success: rgb(0x4c, 0xc3, 0x8a),
-        danger: rgb(0xef, 0x5b, 0x5b),
+        danger: rgb(0xf4, 0x78, 0x78),
         warning: GLOW,
         scrim: rgba(0x0b, 0x0c, 0x10, 0.55),
     };
@@ -86,12 +94,14 @@ impl Palette {
         ],
         border: rgba(0x1f, 0x1d, 0x1a, 0.12),
         text: rgb(0x1f, 0x1d, 0x1a),
-        muted: rgb(0x6b, 0x65, 0x5c),
+        muted: rgb(0x5d, 0x57, 0x4e),
         accent: SHU,
+        accent_text: rgb(0xa9, 0x3a, 0x17),
+        accent_fill: SHU_DEEP,
         on_accent: rgb(0xff, 0xf8, 0xf2),
-        success: rgb(0x2f, 0x9e, 0x6b),
-        danger: rgb(0xd4, 0x3f, 0x3f),
-        warning: rgb(0xb7, 0x79, 0x0b),
+        success: rgb(0x1c, 0x70, 0x49),
+        danger: rgb(0xb3, 0x2f, 0x2f),
+        warning: rgb(0x85, 0x56, 0x04),
         scrim: rgba(0x0b, 0x0c, 0x10, 0.45),
     };
 
@@ -117,22 +127,13 @@ const fn rgba(r: u8, g: u8, b: u8, a: f32) -> Color {
     }
 }
 
-/// Black or white text, whichever reads better on `background` (WCAG relative luminance).
+/// Dark or light text, whichever reads better on `background`.
 pub fn readable_on(background: Color) -> Color {
-    let channel = |c: f32| {
-        if c <= 0.039_28 {
-            c / 12.92
-        } else {
-            ((c + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    let luminance = 0.2126 * channel(background.r)
-        + 0.7152 * channel(background.g)
-        + 0.0722 * channel(background.b);
-    if luminance > 0.4 {
-        Palette::LIGHT.text
+    let (dark, light) = (Palette::LIGHT.text, Palette::DARK.text);
+    if dark.relative_contrast(background) > light.relative_contrast(background) {
+        dark
     } else {
-        Palette::DARK.text
+        light
     }
 }
 
@@ -155,6 +156,34 @@ mod tests {
         assert_eq!(readable_on(Color::BLACK), Palette::DARK.text);
         assert_eq!(readable_on(Palette::DARK.background), Palette::DARK.text);
         assert_eq!(readable_on(Palette::LIGHT.background), Palette::LIGHT.text);
+    }
+
+    #[test]
+    fn small_text_can_be_read_everywhere() {
+        const ENOUGH: f32 = 4.5;
+        for palette in [Palette::DARK, Palette::LIGHT] {
+            let colors = [
+                palette.text,
+                palette.muted,
+                palette.accent_text,
+                palette.success,
+                palette.danger,
+                palette.warning,
+            ];
+            for ground in palette.surface.into_iter().chain([palette.background]) {
+                for color in colors {
+                    let contrast = color.relative_contrast(ground);
+                    let scheme = palette.scheme;
+                    assert!(contrast >= ENOUGH, "{scheme:?} {color:?}: {contrast}");
+                }
+            }
+            for (label, fill) in [
+                (palette.on_accent, palette.accent_fill),
+                (readable_on(palette.danger), palette.danger),
+            ] {
+                assert!(label.relative_contrast(fill) >= ENOUGH);
+            }
+        }
     }
 
     #[test]

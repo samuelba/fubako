@@ -70,11 +70,11 @@ impl FileManager {
 /// What can be shown for another program, `inside` its folder or as one. Not as root: that is
 /// only for the user to ask.
 fn places(uris: &[String], inside: bool) -> Vec<Location> {
-    let mut folders = HashSet::new();
+    let (mut seen, mut folders) = (HashSet::new(), HashSet::new());
     uris.iter()
         .take(MOST)
         .filter_map(|uri| Location::from_uri(uri))
-        .filter(|place| place.scheme() != "admin")
+        .filter(|place| place.scheme() != "admin" && seen.insert(place.clone()))
         .filter(|place| {
             let folder = place.parent().filter(|_| inside);
             let folder = folder.unwrap_or_else(|| place.clone());
@@ -134,6 +134,8 @@ mod tests {
         let files = uris(|number| format!("file:///a/{number}"));
         assert_eq!(places(&files, true).len(), 100);
         assert_eq!(places(&files, false).len(), MOST_FOLDERS);
+        let same = uris(|_| "file:///usr".to_owned());
+        assert_eq!(places(&same, false).len(), 1);
         let apart = uris(|number| format!("file:///{number}/a"));
         assert_eq!(places(&apart, true).len(), MOST_FOLDERS);
     }

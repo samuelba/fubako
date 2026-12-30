@@ -460,7 +460,7 @@ impl Connection {
                     let words = "That did not work. Check the name and the password.";
                     (words.to_owned(), palette.warning)
                 } else {
-                    (words_of(login), palette.accent)
+                    (words_of(login), palette.accent_text)
                 };
                 let buttons = vec![
                     cancel,

@@ -26,13 +26,13 @@ use super::thumbs::Thumb;
 use super::{App, Message, menu, pathbar, sidebar, style};
 use crate::storage::views::Mode;
 
-const WINDOW: Size = Size::new(1180.0, 760.0);
+pub const WINDOW: Size = Size::new(1180.0, 760.0);
 
 fn typed(folder: &Location, name: &str, content_type: &str, size: u64) -> Entry {
     Entry {
         content_type: content_type.into(),
         size: Some(size),
-        modified: Some(1_796_000_000 + i64::try_from(size % 9_000_000).unwrap()),
+        modified: Some(1_796_000_000 - i64::try_from(size % 9_000_000).unwrap()),
         ..entry(folder, name)
     }
 }
@@ -338,6 +338,40 @@ async fn two_panes_draw_in_both_schemes() {
     }
 }
 
+/// The pictures in `docs/screenshots`.
+#[tokio::test]
+async fn the_readme_is_illustrated() {
+    use fubako_sync::Status;
+    let holiday = "holiday in the mountains with everyone.jpg";
+    let documents = Location::local("/srv/documents");
+    let pictures = |app: &mut App| {
+        for (name, width, height) in [(holiday, 256, 171), ("trailer.mkv", 256, 144)] {
+            let thumb = Thumb::new(photo(width, height), 256);
+            app.thumbs.put(documents.join(name), thumb);
+        }
+    };
+    let mut states = [Status::Synced; 16];
+    (states[2], states[10], states[14]) = (Status::Syncing, Status::Ignored, Status::Waiting);
+    let mut app = super::sync::tests::syncing_as(Palette::DARK, &states);
+    pictures(&mut app);
+    let content = Content::Picture(Thumb::new(photo(640, 427), 640), Some((6000, 4003)));
+    glance_at(&mut app, holiday, content);
+    render(&app, "readme-window");
+
+    let mut app = demo(Palette::LIGHT);
+    pictures(&mut app);
+    let _ = app.command(Command::TogglePanes);
+    let projects = Location::local("/srv/projects");
+    let _ = app.go(projects.clone(), super::tab::Way::To);
+    app.tab_mut().fill(files(&projects));
+    let _ = app.command(Command::Show(Mode::List));
+    for tab in &mut app.tabs {
+        tab.folder.resize(Size::new(484.0, 620.0));
+    }
+    open_menu(&mut app, Some(7), Point::new(760.0, 250.0));
+    render(&app, "readme-panes");
+}
+
 #[tokio::test]
 async fn searches_draw() {
     let mut app = demo(Palette::DARK);
@@ -591,6 +625,11 @@ async fn a_folder_open_as_root_warns() {
 
 fn glancing(palette: Palette, name: &str, content: Content) -> App {
     let mut app = with_pictures(palette);
+    glance_at(&mut app, name, content);
+    app
+}
+
+fn glance_at(app: &mut App, name: &str, content: Content) {
     app.window = WINDOW;
     app.tab_mut().folder.size.width -= 320.0;
     let position = app
@@ -601,7 +640,6 @@ fn glancing(palette: Palette, name: &str, content: Content) -> App {
     let _ = app.command(Command::TogglePreview);
     let _ = app.update(Message::Glanced(app.glance_number(), Content::Nothing));
     let _ = app.update(Message::Glanced(app.glance_number(), content));
-    app
 }
 
 #[tokio::test]

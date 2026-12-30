@@ -330,8 +330,16 @@ fn is_shell_code(words: &[OsString]) -> bool {
         let name = Path::new(word).file_name().unwrap_or_default();
         SHELLS.iter().any(|shell| name == *shell)
     };
-    let is_option = |word: &&OsString| word.to_string_lossy().starts_with(['-', '+']);
-    words.iter().rev().take_while(is_option).any(is_code) && words.iter().any(is_shell)
+    let is_option = |word: &OsString| word.to_string_lossy().starts_with(['-', '+']);
+    // As `pipefail` in `bash -c -o pipefail`.
+    let is_named = |index: usize| {
+        let before = index.checked_sub(1).map(|index| &words[index]);
+        before.is_some_and(|word| is_option(word) && word.to_string_lossy().ends_with(['o', 'O']))
+    };
+    let options = (0..words.len())
+        .rev()
+        .take_while(|index| is_option(&words[*index]) || is_named(*index));
+    options.map(|index| &words[index]).any(is_code) && words.iter().any(is_shell)
 }
 
 #[cfg(test)]
@@ -384,6 +392,9 @@ mod tests {
             "sh -ce {file}",
             "sh -c -- {file}",
             "sh -c -e {file}",
+            "bash -c -o pipefail {file}",
+            "bash -c +O extglob {file}",
+            "sh -o errexit -c {file}",
             "/usr/bin/env zsh -c {files}",
             "fish --command {dir}",
             "xterm -e 'vim {file}'",
