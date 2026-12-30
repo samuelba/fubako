@@ -3,12 +3,14 @@
 
 use fubako_core::bookmarks::Bookmark;
 use fubako_core::entry::Link;
+use fubako_core::ops::{Conflict, Request, Trouble};
 use fubako_core::{Entry, Error, Location};
 use fubako_ui::Palette;
 use iced::Size;
 
 use super::folder::Pick;
 use super::folder::tests::entry;
+use super::jobs::{self, Job, Purpose, Question};
 use super::keys::Command;
 use super::{App, Message, pathbar, sidebar, style};
 use crate::storage::views::Mode;
@@ -181,4 +183,78 @@ async fn a_small_window_still_works() {
     let mut app = demo(Palette::DARK);
     app.tab_mut().folder.resize(Size::new(560.0, 320.0));
     render_at(&app, "small", super::MIN_SIZE);
+}
+
+/// An operation that does nothing, for what is shown of it.
+fn job(app: &mut App, into: &str) -> jobs::Id {
+    app.next_job += 1;
+    let request = Request::Copy {
+        files: vec![Location::local("/srv/a"), Location::local("/srv/b")],
+        into: Location::local(into),
+    };
+    app.jobs
+        .push(Job::new(app.next_job, &request, Purpose::Plain));
+    app.next_job
+}
+
+#[tokio::test]
+async fn operations_and_their_questions_draw() {
+    for (palette, scheme) in [(Palette::DARK, "dark"), (Palette::LIGHT, "light")] {
+        let mut app = demo(palette);
+        let (first, second) = (job(&mut app, "/mnt/backup"), job(&mut app, "/mnt/usb"));
+        for id in [first, second] {
+            let _ = app.update(Message::JobShown(id));
+        }
+        let progress = fubako_core::ops::Progress {
+            name: "a".to_owned(),
+            files: 3,
+            bytes: 1_300_000_000,
+            total: Some((12, 3_100_000_000)),
+        };
+        let _ = app.update(Message::Job(first, jobs::Event::Progress(progress)));
+        let _ = app.update(Message::Job(second, jobs::Event::Waiting));
+        let _ = app.toast_with(
+            "“notes.md” moved to the trash".to_owned(),
+            Some(("Undo", Command::Undo)),
+        );
+        render(&app, &format!("jobs-{scheme}"));
+
+        let folder = Location::local("/srv/documents");
+        let conflict = Conflict {
+            same: false,
+            source: typed(&folder, "budget.xlsx", "application/vnd.ms-excel", 52_000),
+            target: typed(&folder, "budget.xlsx", "application/vnd.ms-excel", 48_200),
+        };
+        let (reply, _answer) = jobs::Reply::channel();
+        app.jobs[0].question = Some(Question::Conflict {
+            conflict: Box::new(conflict),
+            for_all: true,
+            reply,
+        });
+        render(&app, &format!("conflict-{scheme}"));
+        let (reply, _answer) = jobs::Reply::channel();
+        app.jobs[0].question = Some(Question::Trouble {
+            trouble: Trouble {
+                file: folder.join("old backup"),
+                error: Error::Denied,
+                untrashable: false,
+            },
+            reply,
+        });
+        render(&app, &format!("trouble-{scheme}"));
+    }
+}
+
+#[tokio::test]
+async fn deleting_for_good_and_renaming_draw() {
+    let mut app = demo(Palette::DARK);
+    app.tab_mut().folder.pick(8, Pick::Only);
+    let _ = app.command(Command::Rename);
+    let _ = app.update(Message::NameEdited("notes.md".to_owned()));
+    render(&app, "rename");
+    let _ = app.command(Command::Show(Mode::List));
+    render(&app, "rename-list");
+    app.renaming = None;
+    let _ = app.command(Command::Delete);
+    render(&app, "delete");
 }

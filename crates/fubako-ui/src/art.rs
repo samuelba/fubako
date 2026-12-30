@@ -175,6 +175,34 @@ impl Art {
     }
 }
 
+/// Up to a few pictures behind one another, the first in front, for dragging files. Gives the side
+/// of the whole in pixels, and the pixels as premultiplied BGRA.
+pub fn stack(arts: &[Art], side: f32, scale: u32) -> Option<(u32, Vec<u8>)> {
+    use resvg::{render, tiny_skia, usvg};
+    const STEP: f32 = 7.0;
+    #[allow(clippy::cast_precision_loss)] // a handful of small pictures
+    let (steps, scaled) = (arts.len().saturating_sub(1) as f32 * STEP, scale as f32);
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    // The compositor takes only whole multiples of the scale.
+    let whole = (side + steps).ceil().max(0.0) as u32 * scale;
+    let mut picture = tiny_skia::Pixmap::new(whole, whole)?;
+    let mut offset = steps;
+    for art in arts.iter().rev() {
+        let options = usvg::Options::default();
+        let tree = usvg::Tree::from_str(&art.svg(side <= SMALL), &options).ok()?;
+        let size = side / tree.size().width() * scaled;
+        let place = tiny_skia::Transform::from_scale(size, size)
+            .post_translate(offset * scaled, offset * scaled);
+        render(&tree, place, &mut picture.as_mut());
+        offset -= STEP;
+    }
+    let mut pixels = picture.take();
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    Some((whole, pixels))
+}
+
 fn by_kind(kind: &str) -> Option<Art> {
     Some(match kind {
         "pdf" | "postscript" => Art::Pdf,
@@ -311,6 +339,16 @@ mod tests {
         ] {
             assert_eq!(Art::of(content_type, name), art, "{content_type} {name}");
         }
+    }
+
+    #[test]
+    fn dragged_files_lie_behind_one_another() {
+        let (one, _) = stack(&[Art::Folder], 48.0, 1).unwrap();
+        let (side, pixels) = stack(&[Art::Folder, Art::Pdf, Art::Text], 48.0, 2).unwrap();
+        assert_eq!((one, side), (48, 124));
+        assert_eq!(pixels.len(), 124 * 124 * 4);
+        assert!(pixels.iter().any(|byte| *byte != 0));
+        assert_eq!(stack(&[], 0.0, 1), None);
     }
 
     #[test]

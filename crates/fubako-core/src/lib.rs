@@ -9,6 +9,7 @@ pub mod fold;
 pub mod jump;
 pub mod list;
 pub mod location;
+pub mod ops;
 pub mod places;
 pub mod replace;
 pub mod sort;

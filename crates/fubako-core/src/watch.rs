@@ -14,6 +14,9 @@ use crate::Location;
 
 /// The main loop of the thread that GIO reports to.
 static CONTEXT: LazyLock<glib::MainContext> = LazyLock::new(|| {
+    // Loads GVfs, in a few milliseconds. On the other thread that could still go on while the
+    // program ends, which GLib does not survive.
+    let _ = gio::Vfs::default();
     let context = glib::MainContext::new();
     let own = context.clone();
     let spawned = std::thread::Builder::new()

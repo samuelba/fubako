@@ -162,6 +162,52 @@ pub fn primary_button<'a, Message: Clone + 'a>(
     .into()
 }
 
+/// A labeled button for the choice most will take.
+pub fn accent_button<'a, Message: Clone + 'a>(
+    label: &'a str,
+    palette: Palette,
+    on_press: Message,
+) -> Element<'a, Message> {
+    filled_button(label, palette.accent, palette.on_accent, on_press)
+}
+
+/// A labeled button for what cannot be taken back.
+pub fn danger_button<'a, Message: Clone + 'a>(
+    label: &'a str,
+    palette: Palette,
+    on_press: Message,
+) -> Element<'a, Message> {
+    let on_danger = crate::readable_on(palette.danger);
+    filled_button(label, palette.danger, on_danger, on_press)
+}
+
+fn filled_button<'a, Message: Clone + 'a>(
+    label: &'a str,
+    fill: Color,
+    on_fill: Color,
+    on_press: Message,
+) -> Element<'a, Message> {
+    button(container(text(label).size(14)).center_y(Length::Fill))
+        .height(CONTROL)
+        .padding([0.0, space::M])
+        .on_press(on_press)
+        .style(move |_, status| button::Style {
+            background: Some(Background::Color(match status {
+                button::Status::Hovered => mix(fill, Color::WHITE, 0.12),
+                button::Status::Pressed => mix(fill, Color::BLACK, 0.12),
+                _ => fill,
+            })),
+            text_color: on_fill,
+            border: Border {
+                radius: radius::CONTROL.into(),
+                ..Border::default()
+            },
+            shadow: Shadow::default(),
+            snap: true,
+        })
+        .into()
+}
+
 /// A labeled button for a choice beside the main one.
 pub fn secondary_button<'a, Message: Clone + 'a>(
     label: impl iced::widget::text::IntoFragment<'a>,

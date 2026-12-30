@@ -8,7 +8,7 @@ use fubako_ui::{Palette, space, widget};
 use iced::widget::{Column, button, container, mouse_area, row, scrollable, text};
 use iced::{Alignment, Element, Font, Length, font};
 
-use super::style;
+use super::{drops, style};
 
 pub const WIDTH: f32 = 204.0;
 
@@ -96,10 +96,19 @@ fn active(sections: &[Section], current: &Location) -> Option<(usize, usize)> {
     })
 }
 
+/// Files being dragged over the window.
+pub struct Drop<Message> {
+    pub dragging: bool,
+    /// The row they would go to, by section and place in it.
+    pub target: Option<(usize, usize)>,
+    pub on_over: fn((usize, usize), Option<Location>) -> Message,
+}
+
 pub fn view<'a, Message: Clone + 'a>(
     sections: &[Section],
     current: &Location,
     palette: Palette,
+    drop: &Drop<Message>,
     go: impl Fn(Location) -> Message,
     open_tab: impl Fn(Location) -> Message,
 ) -> Element<'a, Message> {
@@ -122,6 +131,11 @@ pub fn view<'a, Message: Clone + 'a>(
         }));
         for (index, item) in section.items.iter().enumerate() {
             let on = active == Some((number, index));
+            let fill = if drop.target == Some((number, index)) {
+                Some(palette.accent.scale_alpha(0.30))
+            } else {
+                on.then_some(palette.surface[2])
+            };
             let tone = if on { palette.accent } else { palette.muted };
             let label = text(item.label.clone())
                 .size(13)
@@ -136,9 +150,13 @@ pub fn view<'a, Message: Clone + 'a>(
             let entry = button(content)
                 .width(Length::Fill)
                 .padding([6.0, space::S])
-                .style(widget::ghost(palette, on.then_some(palette.surface[2])))
+                .style(widget::ghost(palette, fill))
                 .on_press(go(item.location.clone()));
-            list = list.push(mouse_area(entry).on_middle_press(open_tab(item.location.clone())));
+            let entry = mouse_area(entry).on_middle_press(open_tab(item.location.clone()));
+            let (on_over, location) = (drop.on_over, item.location.clone());
+            list = list.push(drops::zone(entry, drop.dragging, move |over| {
+                on_over((number, index), over.then(|| location.clone()))
+            }));
         }
     }
     container(

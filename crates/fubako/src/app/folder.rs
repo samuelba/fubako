@@ -183,6 +183,16 @@ impl Folder {
         self.shown.get(position).map(|index| &self.entries[*index])
     }
 
+    /// Where a file is shown, if it is.
+    pub fn position(&self, file: &Location) -> Option<usize> {
+        (0..self.len()).find(|position| self.entry(*position).location == *file)
+    }
+
+    /// True if there is a file with this name, shown or not.
+    pub fn has_name(&self, name: &str) -> bool {
+        self.entries.iter().any(|entry| entry.name == name)
+    }
+
     pub fn is_selected(&self, position: usize) -> bool {
         self.selected.contains(&self.shown[position])
     }

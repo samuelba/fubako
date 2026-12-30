@@ -13,14 +13,18 @@
 
 use std::collections::HashMap;
 use std::io::Read as _;
-use std::os::fd::AsFd as _;
+use std::os::fd::{AsFd as _, OwnedFd};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use fubako_core::Location;
 use iced::Point;
 use iced::futures::Stream;
 use iced::futures::channel::mpsc;
-use wayland_client::backend::ObjectId;
+use rustix::event::EventfdFlags;
+use wayland_client::backend::{ObjectId, WaylandError};
 use wayland_client::protocol::wl_buffer::WlBuffer;
 use wayland_client::protocol::wl_compositor::WlCompositor;
 use wayland_client::protocol::wl_data_device::{self, WlDataDevice};
@@ -35,7 +39,7 @@ use wayland_client::protocol::wl_shm::{self, WlShm};
 use wayland_client::protocol::wl_shm_pool::WlShmPool;
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{
-    Connection, Dispatch, Proxy, QueueHandle, WEnum, delegate_noop, event_created_child,
+    Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, delegate_noop, event_created_child,
 };
 
 use super::uri_list::{self, Copied, GNOME_COPIED, KDE_CUT, URI_LIST};
@@ -78,6 +82,8 @@ pub enum Event {
     Ready(Device),
     /// Files are dragged over the window, now at this point of it.
     Over(Point),
+    /// What they are, where their source tells before they are dropped.
+    Held(Vec<Location>),
     /// They left, or were let go where they cannot be dropped.
     Left,
     Dropped {
@@ -104,7 +110,18 @@ pub struct Picture {
 
 /// The window's data device, shared with the thread that listens to it.
 #[derive(Clone)]
-pub struct Device(Arc<Mutex<Shared>>);
+pub struct Device {
+    shared: Arc<Mutex<Shared>>,
+    listener: Arc<Listener>,
+}
+
+/// The thread that listens to the compositor.
+struct Listener {
+    /// Written to wake it for the last time.
+    wake: OwnedFd,
+    /// Closed once it is gone.
+    gone: Mutex<Receiver<()>>,
+}
 
 impl std::fmt::Debug for Device {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -113,7 +130,7 @@ impl std::fmt::Debug for Device {
 }
 
 /// Bytes by the types they are offered as.
-type Offered = Arc<Vec<(&'static str, Vec<u8>)>>;
+type Offered = Arc<Vec<(String, Vec<u8>)>>;
 
 struct Shared {
     connection: Connection,
@@ -143,6 +160,8 @@ struct Over {
     action: Option<Action>,
     /// What was last asked of the compositor, to ask only for changes.
     asked: Asked,
+    /// It comes from this window.
+    own: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -154,6 +173,8 @@ enum Asked {
 
 struct Drag {
     source: WlDataSource,
+    /// A type only this drag is offered as, to know it again over the window.
+    mark: String,
     files: Vec<Location>,
     icon: Option<(WlSurface, WlBuffer)>,
     action: Option<Action>,
@@ -233,7 +254,20 @@ impl Shared {
 
 impl Device {
     fn lock(&self) -> MutexGuard<'_, Shared> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.shared.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Stops listening. To be called before the last window closes, as its display goes with it;
+    /// no other clone may be kept.
+    pub fn close(self) {
+        let Self { shared, listener } = self;
+        drop(shared);
+        let _ = rustix::io::write(&listener.wake, &1_u64.to_ne_bytes());
+        let gone = listener.gone.lock();
+        let gone = gone.unwrap_or_else(PoisonError::into_inner);
+        if gone.recv_timeout(Duration::from_secs(1)) == Err(RecvTimeoutError::Timeout) {
+            tracing::warn!("still listening to the compositor");
+        }
     }
 
     /// Makes the data devices anew, so that they are the client's newest: GNOME sends drops and
@@ -279,13 +313,21 @@ impl Device {
             return Err("the compositor's drag and drop is too old".to_owned());
         }
         let copied = Copied { files, cut: false };
+        let mark = mark();
         let offered: Offered = Arc::new(vec![
-            (URI_LIST, uri_list::write(&copied.files).into_bytes()),
-            ("text/plain;charset=utf-8", copied.as_text().into_bytes()),
+            (
+                URI_LIST.to_owned(),
+                uri_list::write(&copied.files).into_bytes(),
+            ),
+            (
+                "text/plain;charset=utf-8".to_owned(),
+                copied.as_text().into_bytes(),
+            ),
+            (mark.clone(), Vec::new()),
         ]);
         let source = manager.create_data_source(&shared.handle, Arc::clone(&offered));
         for (kind, _) in offered.iter() {
-            source.offer((*kind).to_owned());
+            source.offer(kind.clone());
         }
         source.set_actions(DndAction::Copy | DndAction::Move);
         let icon = picture.and_then(|picture| shared.icon(picture));
@@ -311,6 +353,7 @@ impl Device {
         shared.pressed = None;
         shared.drag = Some(Drag {
             source,
+            mark,
             files: copied.files,
             icon,
             action: None,
@@ -364,10 +407,13 @@ impl Device {
         if copied.cut {
             offered.push((KDE_CUT, b"1".to_vec()));
         }
-        let offered: Offered = Arc::new(offered);
+        let owned = offered
+            .into_iter()
+            .map(|(kind, bytes)| (kind.to_owned(), bytes));
+        let offered: Offered = Arc::new(owned.collect());
         let source = manager.create_data_source(&shared.handle, Arc::clone(&offered));
         for (kind, _) in offered.iter() {
-            source.offer((*kind).to_owned());
+            source.offer(kind.clone());
         }
         shared.device()?.set_selection(Some(&source), serial);
         shared.flush()?;
@@ -424,6 +470,13 @@ impl Device {
     }
 }
 
+/// A MIME type no other drag has.
+fn mark() -> String {
+    static DRAGS: AtomicU32 = AtomicU32::new(0);
+    let number = DRAGS.fetch_add(1, Ordering::Relaxed);
+    format!("application/x-fubako-drag-{}-{number}", std::process::id())
+}
+
 /// What is dragged over the windows of `display`, an address from [`wayland::display`], and what
 /// is on the clipboard, for as long as the stream is kept.
 pub fn events(display: usize) -> impl Stream<Item = Event> {
@@ -431,9 +484,11 @@ pub fn events(display: usize) -> impl Stream<Item = Event> {
     let spawned = std::thread::Builder::new()
         .name("fubako-transfer".into())
         .spawn(move || {
-            if let Err(error) = listen(display, sender) {
+            let (here, gone) = std::sync::mpsc::channel();
+            if let Err(error) = listen(display, sender, gone) {
                 tracing::warn!(%error, "no drag and drop or file clipboard");
             }
+            drop(here);
         });
     if let Err(error) = spawned {
         tracing::warn!(%error, "no drag and drop or file clipboard");
@@ -441,12 +496,22 @@ pub fn events(display: usize) -> impl Stream<Item = Event> {
     receiver
 }
 
-fn listen(display: usize, sender: mpsc::UnboundedSender<Event>) -> Result<(), String> {
+fn listen(
+    display: usize,
+    sender: mpsc::UnboundedSender<Event>,
+    gone: Receiver<()>,
+) -> Result<(), String> {
+    let wake = rustix::event::eventfd(0, EventfdFlags::CLOEXEC | EventfdFlags::NONBLOCK)
+        .map_err(|error| error.to_string())?;
+    let listener = Arc::new(Listener {
+        wake,
+        gone: Mutex::new(gone),
+    });
     let connection = wayland::join(display);
     let mut queue = connection.new_event_queue();
     let handle = queue.handle();
     connection.display().get_registry(&handle, ());
-    let device = Device(Arc::new(Mutex::new(Shared {
+    let shared = Arc::new(Mutex::new(Shared {
         connection: connection.clone(),
         handle,
         manager: None,
@@ -459,7 +524,11 @@ fn listen(display: usize, sender: mpsc::UnboundedSender<Event>) -> Result<(), St
         pressed: None,
         over: None,
         drag: None,
-    })));
+    }));
+    let device = Device {
+        shared,
+        listener: Arc::clone(&listener),
+    };
     let mut state = State {
         connection,
         sender,
@@ -473,12 +542,42 @@ fn listen(display: usize, sender: mpsc::UnboundedSender<Event>) -> Result<(), St
         return Err("the compositor has no drag and drop".to_owned());
     }
     state.send(Event::Ready(device));
-    while !state.sender.is_closed() {
-        queue
-            .blocking_dispatch(&mut state)
-            .map_err(|error| error.to_string())?;
-    }
+    while !state.sender.is_closed() && next_events(&mut queue, &mut state, &listener.wake)? {}
     Ok(())
+}
+
+/// Waits for events and handles them. False once `wake` was written to.
+fn next_events(
+    queue: &mut EventQueue<State>,
+    state: &mut State,
+    wake: &OwnedFd,
+) -> Result<bool, String> {
+    use rustix::event::{PollFd, PollFlags, poll};
+    let words = |error: &dyn std::fmt::Display| error.to_string();
+    queue.dispatch_pending(state).map_err(|e| words(&e))?;
+    queue.flush().map_err(|e| words(&e))?;
+    // Another thread may have read events for this one since.
+    let Some(guard) = queue.prepare_read() else {
+        return Ok(true);
+    };
+    let socket = guard.connection_fd();
+    let mut ready = [
+        PollFd::new(&socket, PollFlags::IN | PollFlags::ERR),
+        PollFd::new(wake, PollFlags::IN),
+    ];
+    match poll(&mut ready, None) {
+        Ok(_) => {}
+        Err(rustix::io::Errno::INTR) => return Ok(true),
+        Err(error) => return Err(words(&error)),
+    }
+    if !ready[1].revents().is_empty() {
+        return Ok(false);
+    }
+    match guard.read() {
+        Ok(_) => Ok(true),
+        Err(WaylandError::Io(error)) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(true),
+        Err(error) => Err(words(&error)),
+    }
 }
 
 struct State {
@@ -504,13 +603,8 @@ impl State {
         };
         let at = over.at;
         // This thread also answers for our own source, so an own drag must not be read from it.
-        let own = self
-            .device
-            .lock()
-            .drag
-            .as_ref()
-            .map(|drag| drag.files.clone());
-        if let Some(files) = own {
+        let own = self.device.lock().drag.as_ref().map(|it| it.files.clone());
+        if let Some(files) = own.filter(|_| over.own) {
             over.offer.finish();
             over.offer.destroy();
             self.flush();
@@ -550,6 +644,48 @@ impl State {
             tracing::warn!(%error, "cannot read what was dropped");
             self.send(Event::Left);
         }
+    }
+
+    /// Asks what is dragged over the window, on a thread of its own as the source may be slow.
+    fn look(&self, offer: &WlDataOffer) {
+        let (connection, sender, offer) =
+            (self.connection.clone(), self.sender.clone(), offer.clone());
+        // Only that: the thread must not keep the device from being closed.
+        let shared = Arc::downgrade(&self.device.shared);
+        let _ = std::thread::Builder::new()
+            .name("fubako-look".into())
+            .spawn(move || {
+                // Not every source answers before the drop.
+                let Ok(bytes) = receive(&connection, &offer, URI_LIST) else {
+                    return;
+                };
+                let files = uri_list::read(&String::from_utf8_lossy(&bytes));
+                let Some(shared) = shared.upgrade() else {
+                    return;
+                };
+                let shared = shared.lock().unwrap_or_else(PoisonError::into_inner);
+                // Meanwhile it may have been dropped, or something else is dragged.
+                let still = shared.over.as_ref().is_some_and(|over| over.offer == offer);
+                if still && !files.is_empty() {
+                    let _ = sender.unbounded_send(Event::Held(files));
+                }
+            });
+    }
+
+    /// Ends the drag this window started, if `source` is its own.
+    fn end_drag(&self, source: Option<&WlDataSource>, dropped: bool) -> bool {
+        let mut shared = self.device.lock();
+        let ended = shared
+            .drag
+            .take_if(|drag| source.is_none_or(|source| drag.source == *source));
+        drop(shared);
+        let Some(drag) = ended else {
+            return false;
+        };
+        let action = drag.action.filter(|_| dropped);
+        drag.end();
+        self.send(Event::Ended(action));
+        true
     }
 
     fn flush(&self) {
@@ -682,6 +818,15 @@ impl Dispatch<WlPointer, ()> for State {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+        // The compositor has the pointer during a drag. A button going down means that it never
+        // took up the last one, as when that came too late.
+        if let wl_pointer::Event::Button {
+            state: WEnum::Value(ButtonState::Pressed),
+            ..
+        } = event
+        {
+            state.end_drag(None, false);
+        }
         let mut shared = state.device.lock();
         match event {
             wl_pointer::Event::Enter { serial, .. } => shared.serial = Some(serial),
@@ -753,28 +898,13 @@ impl Dispatch<WlDataSource, Offered> for State {
                 }
             }
             wl_data_source::Event::DndFinished => {
-                let drag = state.device.lock().drag.take();
-                let action = drag.as_ref().and_then(|drag| drag.action);
-                if let Some(drag) = drag {
-                    drag.end();
-                }
-                state.send(Event::Ended(action));
+                state.end_drag(Some(source), true);
             }
             wl_data_source::Event::Cancelled => {
-                let mut shared = state.device.lock();
-                if shared
-                    .drag
-                    .as_ref()
-                    .is_some_and(|drag| drag.source == *source)
-                {
-                    let drag = shared.drag.take();
-                    drop(shared);
-                    if let Some(drag) = drag {
-                        drag.end();
-                    }
-                    state.send(Event::Ended(None));
+                if state.end_drag(Some(source), false) {
                     return;
                 }
+                let mut shared = state.device.lock();
                 if shared.own.as_ref().is_some_and(|(own, _)| own == source) {
                     shared.own = None;
                 }
@@ -814,18 +944,28 @@ impl Dispatch<WlDataDevice, ()> for State {
                     return;
                 }
                 let at = point(x, y);
-                let old = state.device.lock().over.replace(Over {
-                    offer,
+                let mut shared = state.device.lock();
+                let held = shared.drag.as_ref();
+                let held = held.filter(|drag| types.contains(&drag.mark));
+                let held = held.map(|drag| drag.files.clone());
+                let old = shared.over.replace(Over {
+                    offer: offer.clone(),
                     serial,
                     at,
                     action: None,
                     asked: Asked::Nothing,
+                    own: held.is_some(),
                 });
+                drop(shared);
                 if let Some(old) = old {
                     state.offers.remove(&old.offer.id());
                     old.offer.destroy();
                 }
                 state.send(Event::Over(at));
+                match held {
+                    Some(files) => state.send(Event::Held(files)),
+                    None => state.look(&offer),
+                }
             }
             wl_data_device::Event::Motion { x, y, .. } => {
                 let at = point(x, y);

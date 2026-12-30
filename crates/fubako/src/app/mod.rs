@@ -1,10 +1,15 @@
 //! Fubako's window: tabs of folders, with a path bar above and the places to go beside them.
 
+mod changes;
 mod columns;
+mod dialogs;
+mod dragging;
+mod drops;
 mod files;
 mod folder;
 mod format;
 mod geometry;
+mod jobs;
 mod keys;
 mod label;
 mod pathbar;
@@ -15,10 +20,11 @@ mod style;
 mod tab;
 mod view;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use fubako_core::bookmarks::{self, Bookmark};
+use fubako_core::ops::{Choice, Remedy};
 use fubako_core::places::Place;
 use fubako_core::watch::Watch;
 use fubako_core::{Error, Location, complete, list};
@@ -28,12 +34,17 @@ use futures::StreamExt as _;
 use iced::keyboard::{self, Modifiers};
 use iced::{Event as Input, Size, Subscription, Task, Theme, event, mouse, window};
 
-use crate::desktop::{activation, appearance};
+use crate::desktop::transfer::{self, Action, Device};
+use crate::desktop::uri_list::Copied;
+use crate::desktop::{activation, appearance, wayland};
 use crate::storage::settings::{Appearance, Settings, Typing};
 use crate::storage::views::{View, Views};
 use crate::storage::window::Geometry as WindowSize;
 use crate::{desktop, work};
+use changes::{Confirm, History, Renaming};
+use dragging::{Dragging, Zone};
 use folder::Pick;
+use jobs::Job;
 use keys::Command;
 use tab::{Tab, Way};
 
@@ -60,7 +71,10 @@ pub fn run(
         let (mut app, task) = App::new(locations.clone(), selected.clone());
         app.geometry = geometry;
         let raised = token.clone().map_or_else(Task::none, raise);
-        (app, Task::batch([task, raised]))
+        let display = window::latest()
+            .and_then(|id| window::run(id, wayland::display))
+            .map(Message::Display);
+        (app, Task::batch([task, raised, display]))
     };
     iced::application(boot, App::update, App::view)
         .title(App::title)
@@ -133,6 +147,33 @@ pub enum Message {
     /// The window's size, whether it is maximized, and whether it is full screen.
     Sized(Size, bool, bool),
     CloseRequested(window::Id),
+    /// The window lost the keyboard.
+    Unfocused,
+    /// The Wayland display of the window, for what iced does not do with it.
+    Display(Option<usize>),
+    Transfer(transfer::Event),
+    DragStarted(Result<(), String>),
+    /// Files are dragged over a part of the window that stands for a folder, or over it no longer.
+    DraggedOver(Zone, Option<Location>),
+    /// Files were held over a tab for a while.
+    HeldOverTab(tab::Id),
+    /// What dropping files into the folder is to do.
+    Proposed(Location, Action),
+    DropSettled,
+    /// What was on the clipboard, for this folder.
+    Pasted(Location, Option<Copied>),
+    Job(jobs::Id, jobs::Event),
+    /// The operation is not done yet, so it is shown.
+    JobShown(jobs::Id),
+    CancelJob(jobs::Id),
+    Answer(jobs::Id, Choice),
+    AnswerForAll(jobs::Id, bool),
+    Remedied(jobs::Id, Remedy),
+    Confirmed,
+    Dismissed,
+    /// The new name of a file, as typed so far.
+    NameEdited(String),
+    NameDone,
 }
 
 /// A name being typed to find a file in the folder.
@@ -149,6 +190,8 @@ struct Typed {
 struct Toast {
     text: String,
     number: u64,
+    /// A button, with what it does.
+    action: Option<(&'static str, Command)>,
 }
 
 pub struct App {
@@ -176,6 +219,23 @@ pub struct App {
     toast: Option<Toast>,
     toasts: u64,
     geometry: WindowSize,
+    /// The way to other windows, once there is one.
+    device: Option<Device>,
+    drag: Option<Dragging>,
+    /// What this window last copied.
+    copied: Option<Copied>,
+    /// The files cut, until they are pasted.
+    cut: HashSet<Location>,
+    jobs: Vec<Job>,
+    next_job: jobs::Id,
+    turns: jobs::Turns,
+    history: History,
+    confirm: Option<Confirm>,
+    renaming: Option<Renaming>,
+    /// A new folder that gets its name once it is listed.
+    name_next: Option<Location>,
+    /// The window closes as soon as nothing is being done.
+    closing: Option<window::Id>,
 }
 
 impl std::fmt::Debug for App {
@@ -232,6 +292,18 @@ impl App {
             toast: None,
             toasts: 0,
             geometry: WindowSize::default(),
+            device: None,
+            drag: None,
+            copied: None,
+            cut: HashSet::new(),
+            jobs: Vec::new(),
+            next_job: 0,
+            turns: jobs::Turns::default(),
+            history: History::default(),
+            confirm: None,
+            renaming: None,
+            name_next: None,
+            closing: None,
             home,
         };
         app.restyle();
@@ -303,12 +375,19 @@ impl App {
 
     fn update(&mut self, message: Message) -> Task<Message> {
         match message {
-            Message::Command(command) => return self.command(command),
+            Message::Command(command) if self.is_blocked() && command != Command::Quit => {}
+            Message::Command(command) => {
+                let task = self.command(command);
+                return Task::batch([task, self.aim_again()]);
+            }
             Message::Key(key, physical, modifiers, text) => {
                 return self.key(&key, physical, modifiers, text.as_deref());
             }
             Message::PathKey(key) => return self.path_key(&key),
-            Message::Tab(id, event) => return self.tab_event(id, event),
+            Message::Tab(id, event) => {
+                let task = self.tab_event(id, event);
+                return Task::batch([task, self.aim_again()]);
+            }
             Message::Files(id, event) => return self.files_event(id, event),
             Message::ShowTab(id) => {
                 if let Some(index) = self.tabs.iter().position(|tab| tab.id == id) {
@@ -352,7 +431,7 @@ impl App {
                 let name = location.label();
                 return self.toast(format!("“{name}” could not be opened: {error}"));
             }
-            Message::Opened(_, Ok(())) | Message::SaveViews(_) => {}
+            Message::Opened(_, Ok(())) | Message::SaveViews(_) | Message::Display(None) => {}
             Message::SystemScheme(scheme) => {
                 self.system_scheme = Some(scheme);
                 self.restyle();
@@ -369,13 +448,56 @@ impl App {
                 self.geometry
                     .resized(size.width, size.height, maximized, fullscreen);
             }
-            Message::CloseRequested(id) => {
-                self.geometry.save();
-                self.save_views()();
-                return window::close(id);
+            Message::CloseRequested(id) => return self.close(id),
+            Message::Unfocused => {
+                if let Some(device) = &self.device {
+                    device.renew();
+                }
             }
+            Message::Display(Some(display)) => {
+                return Task::stream(transfer::events(display)).map(Message::Transfer);
+            }
+            Message::Transfer(event) => return self.transfer(event),
+            Message::DragStarted(started) => {
+                if let Err(error) = started {
+                    tracing::warn!(%error, "the files cannot be dragged");
+                }
+            }
+            Message::DraggedOver(zone, target) => return self.dragged_over(zone, target),
+            Message::HeldOverTab(id) => self.held_over_tab(id),
+            Message::Proposed(target, action) => self.proposed(&target, action),
+            Message::DropSettled => return self.drop_settled(),
+            message => return self.update_changes(message),
         }
         Task::none()
+    }
+
+    /// The messages about operations on files.
+    fn update_changes(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::Pasted(into, copied) => return self.pasted(into, copied),
+            Message::Job(id, event) => return self.job_event(id, event),
+            Message::JobShown(id) => {
+                if let Some(job) = self.jobs.iter_mut().find(|job| job.id == id) {
+                    job.shown = true;
+                }
+            }
+            Message::CancelJob(id) => self.cancel_job(id),
+            Message::Answer(id, choice) => self.answer(id, choice),
+            Message::AnswerForAll(id, all) => self.answer_for_all(id, all),
+            Message::Remedied(id, remedy) => self.remedy(id, remedy),
+            Message::Confirmed => return self.confirmed(),
+            Message::Dismissed => self.confirm = None,
+            Message::NameEdited(name) => self.name_edited(name),
+            Message::NameDone => return self.finish_rename(),
+            _ => {}
+        }
+        Task::none()
+    }
+
+    /// A dialog has to be answered first.
+    fn is_blocked(&self) -> bool {
+        self.confirm.is_some() || self.question().is_some()
     }
 
     fn command(&mut self, command: Command) -> Task<Message> {
@@ -441,6 +563,16 @@ impl App {
             Command::OpenInTab => return self.open_selection(true),
             Command::Bookmark => return self.toggle_bookmark(),
             Command::Step(step, extend) => self.step(step, extend),
+            Command::Copy
+            | Command::Cut
+            | Command::Paste
+            | Command::MakeLink
+            | Command::Trash
+            | Command::Delete
+            | Command::Rename
+            | Command::NewFolder
+            | Command::Undo
+            | Command::Redo => return self.change(command),
             Command::Escape => {
                 if self.typed.is_some() {
                     self.end_typing();
@@ -460,6 +592,9 @@ impl App {
         text: Option<&str>,
     ) -> Task<Message> {
         use keyboard::key::Named;
+        if self.is_blocked() {
+            return self.dialog_key(key);
+        }
         if self.path.is_some()
             && let keyboard::Key::Named(
                 Named::Tab | Named::ArrowUp | Named::ArrowDown | Named::Escape,
@@ -492,6 +627,27 @@ impl App {
                 self.type_name(format!("{before}{text}"))
             }
         }
+    }
+
+    /// A key while a dialog is open. What replaces files has none, as it could be hit by mistake.
+    fn dialog_key(&mut self, key: &keyboard::Key) -> Task<Message> {
+        use keyboard::key::Named;
+        let enter = *key == keyboard::Key::Named(Named::Enter);
+        if !enter && *key != keyboard::Key::Named(Named::Escape) {
+            return Task::none();
+        }
+        if self.confirm.is_some() {
+            if enter {
+                return self.confirmed();
+            }
+            self.confirm = None;
+        } else if let Some((job, _)) = self.question()
+            && !enter
+        {
+            let id = job.id;
+            self.cancel_job(id);
+        }
+        Task::none()
     }
 
     /// Looks for `text` among the names of this folder, and nowhere else.
@@ -558,10 +714,12 @@ impl App {
             let nearest = nearest_folder(tab.location()).unwrap_or_else(|| self.home.clone());
             return self.go_in(id, nearest, Way::To);
         };
-        if self.tab().id == id {
-            self.match_again();
+        let task = task.map(move |event| Message::Tab(id, event));
+        if self.tab().id != id {
+            return task;
         }
-        task.map(move |event| Message::Tab(id, event))
+        self.match_again();
+        Task::batch([task, self.name_made()])
     }
 
     /// Finds the matches again after the files moved.
@@ -578,12 +736,44 @@ impl App {
 
     fn files_event(&mut self, id: tab::Id, event: files::Event) -> Task<Message> {
         use files::Event;
+        if let Event::Over(over) = event {
+            let spot = match over {
+                Some(files::Spot::File(at)) if !self.is_folder_at(id, at) => files::Spot::Folder,
+                Some(spot) => spot,
+                None => return self.dragged_over(Zone::Files(files::Spot::Folder), None),
+            };
+            let into = self.drop_place(id, spot);
+            return self.dragged_over(Zone::Files(spot), into);
+        }
+        let mut renamed = Task::none();
         if !matches!(event, Event::Resized(_) | Event::Scrolled(_)) {
             self.path = None;
+            renamed = self.leave_rename();
             if self.settings.typing == Typing::Jump {
                 self.typed = None;
             }
         }
+        let done = self.files_event_in(id, event);
+        Task::batch([renamed, done])
+    }
+
+    fn is_folder_at(&mut self, id: tab::Id, position: usize) -> bool {
+        let entry = self.find_tab(id).and_then(|tab| tab.folder.get(position));
+        entry.is_some_and(fubako_core::Entry::is_folder)
+    }
+
+    /// The folder files dropped there go into.
+    fn drop_place(&mut self, id: tab::Id, spot: files::Spot) -> Option<Location> {
+        let folder = &self.find_tab(id)?.folder;
+        let into = match spot {
+            files::Spot::File(position) => folder.get(position)?.destination(),
+            files::Spot::Folder => &folder.location,
+        };
+        Some(into.clone())
+    }
+
+    fn files_event_in(&mut self, id: tab::Id, event: files::Event) -> Task<Message> {
+        use files::Event;
         let Some(tab) = self.find_tab(id) else {
             return Task::none();
         };
@@ -622,7 +812,8 @@ impl App {
                 folder.start_band(modifiers.control() || modifiers.shift());
             }
             Event::BandStretched(area) => folder.stretch_band(area),
-            Event::Clicked(None, _) | Event::BandEnded | Event::Dragged(_) => {}
+            Event::Clicked(None, _) | Event::BandEnded | Event::Over(_) => {}
+            Event::Dragged(_) => return self.drag_out(),
             Event::Opened(position) => {
                 folder.pick(position, Pick::Only);
                 return self.open_selection(false);
@@ -687,6 +878,7 @@ impl App {
         if id == self.tab().id {
             self.path = None;
             self.typed = None;
+            self.renaming = None;
         }
         let view = self.view_of(&location);
         let Some(tab) = self.find_tab(id) else {
@@ -787,6 +979,7 @@ impl App {
     fn show_tab(&mut self, index: usize) {
         if index < self.tabs.len() {
             self.path = None;
+            self.renaming = None;
             self.end_typing();
             self.current = index;
             self.behind = 0;
@@ -801,6 +994,7 @@ impl App {
             return Task::none();
         };
         self.path = None;
+        self.renaming = None;
         self.end_typing();
         let tab = self.tabs.remove(index);
         self.behind = 0;
@@ -823,6 +1017,7 @@ impl App {
 
     fn edit_path(&mut self, text: Option<String>) -> Task<Message> {
         self.typed = None;
+        self.renaming = None;
         let current = self.tab().location().clone();
         let select = text.is_none();
         let text = text.unwrap_or_else(|| current.display());
@@ -833,6 +1028,9 @@ impl App {
 
     fn path_key(&mut self, key: &keyboard::Key) -> Task<Message> {
         use keyboard::key::Named;
+        if *key == keyboard::Key::Named(Named::Escape) {
+            self.renaming = None;
+        }
         let Some(path) = &mut self.path else {
             return Task::none();
         };
@@ -940,12 +1138,7 @@ impl App {
     }
 
     fn toast(&mut self, text: String) -> Task<Message> {
-        self.toasts += 1;
-        let number = self.toasts;
-        self.toast = Some(Toast { text, number });
-        Task::perform(tokio::time::sleep(TOAST_ENDS), move |()| {
-            Message::ToastEnds(number)
-        })
+        self.toast_with(text, None)
     }
 }
 
@@ -1025,6 +1218,7 @@ fn input(input: Input, status: event::Status, _: window::Id) -> Option<Message> 
                 Some(Message::Key(key, physical_key, modifiers, text))
             }
         },
+        Input::Window(window::Event::Unfocused) => Some(Message::Unfocused),
         Input::Mouse(mouse::Event::ButtonPressed(mouse::Button::Back)) => {
             Some(Message::Command(Command::Back))
         }

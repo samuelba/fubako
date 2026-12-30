@@ -2,7 +2,7 @@
 
 use fubako_ui::icon::Icon;
 use fubako_ui::{Palette, Scheme, radius};
-use iced::widget::{container, scrollable, svg, text, text_input};
+use iced::widget::{checkbox, container, scrollable, svg, text, text_input};
 use iced::{Background, Border, Color, Element, Theme};
 
 /// An iced theme built from `palette`, so stock widgets match the custom ones.
@@ -29,6 +29,40 @@ pub fn background(palette: Palette) -> impl Fn(&Theme) -> container::Style {
         text_color: Some(palette.text),
         background: Some(Background::Color(palette.background)),
         ..container::Style::default()
+    }
+}
+
+/// Dims the window behind a dialog.
+pub fn scrim(palette: Palette) -> impl Fn(&Theme) -> container::Style {
+    move |_| container::Style {
+        background: Some(Background::Color(palette.scrim)),
+        ..container::Style::default()
+    }
+}
+
+pub fn check(palette: Palette) -> impl Fn(&Theme, checkbox::Status) -> checkbox::Style {
+    move |_, status| {
+        let (checked, hovered) = match status {
+            checkbox::Status::Hovered { is_checked } => (is_checked, true),
+            checkbox::Status::Active { is_checked } | checkbox::Status::Disabled { is_checked } => {
+                (is_checked, false)
+            }
+        };
+        let (fill, line) = match (checked, hovered) {
+            (true, _) => (palette.accent, palette.accent),
+            (false, true) => (palette.surface[2], palette.muted),
+            (false, false) => (palette.surface[1], palette.border),
+        };
+        checkbox::Style {
+            background: Background::Color(fill),
+            icon_color: palette.on_accent,
+            border: Border {
+                color: line,
+                width: 1.0,
+                radius: 4.0.into(),
+            },
+            text_color: Some(palette.text),
+        }
     }
 }
 

@@ -1,7 +1,9 @@
 //! The view of a folder's files. It draws only what is in sight, so a folder of any size scrolls
 //! alike, and tells what the pointer does; [`Folder`] decides what that means.
 
-use fubako_core::Entry;
+use std::collections::HashSet;
+
+use fubako_core::{Entry, Location};
 use fubako_ui::art::Art;
 use fubako_ui::icon::Icon;
 use fubako_ui::widget::mix;
@@ -29,6 +31,14 @@ const DRAG_START: f32 = 6.0;
 /// The pixels a line of the wheel scrolls.
 const WHEEL: f32 = 60.0;
 
+/// What files can be dropped on here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Spot {
+    File(usize),
+    /// The space beside the files.
+    Folder,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Event {
     /// The view has this much room.
@@ -46,6 +56,8 @@ pub enum Event {
     BandStarted(Modifiers),
     BandStretched(Rectangle),
     BandEnded,
+    /// Files are dragged over a file or the space beside them, or no longer over the view.
+    Over(Option<Spot>),
     /// Larger or smaller icons.
     Zoomed(isize),
 }
@@ -63,8 +75,12 @@ pub struct Files<'a, Message> {
     palette: Palette,
     /// The keyboard goes here, so its place is marked.
     focused: bool,
-    /// The folder a drag would drop into.
-    target: Option<usize>,
+    /// Files are being dragged over the window.
+    drag: bool,
+    /// What a drop would go into: one of the folders, or the one shown.
+    target: Option<Spot>,
+    /// The files cut, which show faded.
+    cut: &'a HashSet<Location>,
     art: Box<dyn Fn(&Entry) -> Art + 'a>,
     on_event: Box<dyn Fn(Event) -> Message + 'a>,
 }
@@ -73,6 +89,7 @@ impl<'a, Message> Files<'a, Message> {
     pub fn new(
         folder: &'a Folder,
         palette: Palette,
+        cut: &'a HashSet<Location>,
         art: impl Fn(&Entry) -> Art + 'a,
         on_event: impl Fn(Event) -> Message + 'a,
     ) -> Self {
@@ -80,7 +97,9 @@ impl<'a, Message> Files<'a, Message> {
             folder,
             palette,
             focused: true,
+            drag: false,
             target: None,
+            cut,
             art: Box::new(art),
             on_event: Box::new(on_event),
         }
@@ -90,8 +109,13 @@ impl<'a, Message> Files<'a, Message> {
         Self { focused, ..self }
     }
 
-    pub fn target(self, target: Option<usize>) -> Self {
-        Self { target, ..self }
+    /// With files dragged over the window, which would go into `target`.
+    pub fn dragged(self, target: Option<Spot>) -> Self {
+        Self {
+            drag: true,
+            target,
+            ..self
+        }
     }
 }
 
@@ -114,6 +138,8 @@ struct State {
     last_click: Option<Click>,
     /// The band as last told.
     band: Option<Rectangle>,
+    /// What files are dragged over, as last told.
+    over: Option<Spot>,
 }
 
 /// What drawing the files takes besides the files.
@@ -127,7 +153,7 @@ struct Scene<'a> {
     shift: Vector,
 }
 
-fn name_end(columns: &[(Column, f32)]) -> f32 {
+pub fn name_end(columns: &[(Column, f32)]) -> f32 {
     columns.first().map_or(0.0, |(_, width)| *width)
 }
 
@@ -247,6 +273,37 @@ impl<Message> Files<'_, Message> {
         }
     }
 
+    /// Tells what files are dragged over, and scrolls at the edges.
+    fn follow_drag(
+        &self,
+        state: &mut State,
+        shell: &mut Shell<'_, Message>,
+        bounds: Rectangle,
+        pointer: Option<Point>,
+    ) {
+        const EDGE: f32 = 36.0;
+        let geometry = self.folder.geometry();
+        let over = pointer.map(|at| {
+            let hit = self.hit(&geometry, bounds, at);
+            hit.map_or(Spot::Folder, |hit| Spot::File(hit.position))
+        });
+        if state.over != over {
+            state.over = over;
+            self.tell(shell, Event::Over(over));
+        }
+        let Some(at) = pointer else {
+            return;
+        };
+        let above = (bounds.y + EDGE - at.y).max(0.0);
+        let below = (at.y - bounds.y - bounds.height + EDGE).max(0.0);
+        let speed = (below - above) / 5.0;
+        let scroll = (self.folder.scroll + speed).clamp(0.0, geometry.furthest());
+        if (scroll - self.folder.scroll).abs() > f32::EPSILON {
+            self.tell(shell, Event::Scrolled(scroll));
+            shell.request_redraw();
+        }
+    }
+
     fn stretch(
         &self,
         state: &mut State,
@@ -303,7 +360,7 @@ impl<Message> Files<'_, Message> {
         self.draw_ground(renderer, cell, position, hovered);
 
         self.draw_icon(renderer, scene, entry, position);
-        let color = if entry.hidden {
+        let color = if self.is_faded(entry) {
             mix(palette.background, palette.text, 0.7)
         } else {
             palette.text
@@ -325,6 +382,10 @@ impl<Message> Files<'_, Message> {
         }
     }
 
+    fn is_faded(&self, entry: &Entry) -> bool {
+        entry.hidden || self.cut.contains(&entry.location)
+    }
+
     /// The color and outline a file stands on.
     fn draw_ground(
         &self,
@@ -335,7 +396,7 @@ impl<Message> Files<'_, Message> {
     ) {
         let palette = self.palette;
         let selected = self.folder.is_selected(position);
-        let target = self.target == Some(position);
+        let target = self.target == Some(Spot::File(position));
         let list = self.folder.view.mode == Mode::List;
         let fill = match (target, selected, hovered) {
             (true, _, _) => palette.accent.scale_alpha(0.30),
@@ -466,7 +527,7 @@ impl<Message> Files<'_, Message> {
         position: usize,
     ) {
         let icon = scene.geometry.icon_place(position) + scene.shift;
-        let faded = if entry.hidden { 0.55 } else { 1.0_f32 };
+        let faded = if self.is_faded(entry) { 0.55 } else { 1.0_f32 };
         let art = (self.art)(entry).handle(scene.geometry.icon);
         renderer.draw_svg(Svg::new(art).opacity(faded), icon, scene.view);
         self.draw_mark(renderer, entry, icon, scene.view);
@@ -482,6 +543,14 @@ impl<Message> Files<'_, Message> {
     ) {
         let (palette, view) = (self.palette, scene.view);
         renderer.with_layer(view, |renderer| {
+            if self.target == Some(Spot::Folder) {
+                let border = Border {
+                    color: palette.accent,
+                    width: 2.0,
+                    radius: radius::CONTROL.into(),
+                };
+                fill_quad(renderer, view.shrink(2.0), border, Color::TRANSPARENT);
+            }
             if let (Some(Press::Band(_)), Some(area)) = (state.press, state.band) {
                 let border = Border {
                     color: palette.accent.scale_alpha(0.8),
@@ -554,6 +623,11 @@ impl<Message> Widget<Message, Theme, Renderer> for Files<'_, Message> {
         let state = tree.state.downcast_mut::<State>();
         let bounds = layout.bounds();
         let over = cursor.position_over(bounds);
+        if self.drag {
+            self.follow_drag(state, shell, bounds, over);
+        } else {
+            state.over = None;
+        }
         match event {
             Input::Window(window::Event::RedrawRequested(_)) => {
                 if self.folder.size != bounds.size() {
@@ -648,7 +722,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Files<'_, Message> {
         };
         let hovered = cursor
             .position_over(view)
-            .filter(|_| state.press.is_none())
+            .filter(|_| state.press.is_none() && !self.drag)
             .and_then(|at| self.hit(&scene.geometry, view, at))
             .map(|hit| hit.position);
         let visible = scene.geometry.visible(self.folder.scroll);

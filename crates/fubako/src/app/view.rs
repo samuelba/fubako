@@ -6,14 +6,16 @@ use fubako_ui::icon::Icon;
 use fubako_ui::{radius, space, widget};
 use iced::widget::{
     Row, button, column, container, mouse_area, responsive, row, space as gap, stack, text,
+    text_input,
 };
 use iced::{Alignment, Background, Border, Element, Length, Padding};
 
+use super::dragging::{Dragging, Zone};
 use super::files::{self, Files};
 use super::folder::State;
 use super::keys::Command;
 use super::tab::Tab;
-use super::{App, Message, columns, format, pathbar, sidebar, style};
+use super::{App, Message, changes, columns, drops, format, pathbar, sidebar, style};
 use crate::storage::views::{GRID_ICONS, LIST_ICONS, Mode};
 
 /// Windows narrower than this have no room for the sidebar.
@@ -24,10 +26,22 @@ impl App {
         let body = responsive(move |size| {
             let folder = self.folder_area();
             if self.settings.sidebar && size.width >= ROOM_FOR_SIDEBAR {
+                let zone = self.drag.as_ref().and_then(Dragging::zone);
+                let drop = sidebar::Drop {
+                    dragging: self.drag.is_some(),
+                    target: match zone {
+                        Some(Zone::Side(section, item)) => Some((section, item)),
+                        _ => None,
+                    },
+                    on_over: |(section, item), over| {
+                        Message::DraggedOver(Zone::Side(section, item), over)
+                    },
+                };
                 let side = sidebar::view(
                     &self.sections,
                     self.tab().location(),
                     self.palette,
+                    &drop,
                     Message::Go,
                     Message::OpenTab,
                 );
@@ -37,12 +51,20 @@ impl App {
             }
         });
         let window = column![self.toolbar(), self.line(), body];
+        let at = self.drag.as_ref().map(|drag| drag.at);
+        let window = drops::pointed(window, at);
         let mut layers = stack![window];
         if let Some(offers) = self.path_offers() {
             layers = layers.push(offers);
         }
+        if let Some(jobs) = self.jobs_panel() {
+            layers = layers.push(jobs);
+        }
         if let Some(toast) = &self.toast {
-            layers = layers.push(self.pill_at_bottom(toast.text.clone()));
+            layers = layers.push(self.pill_at_bottom(toast.text.clone(), toast.action));
+        }
+        if let Some(dialog) = self.dialog() {
+            layers = layers.push(dialog);
         }
         container(layers)
             .width(Length::Fill)
@@ -183,9 +205,11 @@ impl App {
                 .style(widget::ghost(palette, shown.then_some(palette.surface[2])))
                 .on_press(Message::ShowTab(tab.id));
             let slot = container(tab_button).max_width(240);
-            mouse_area(slot)
-                .on_middle_press(Message::CloseTab(tab.id))
-                .into()
+            let (id, location) = (tab.id, tab.location().clone());
+            let slot = mouse_area(slot).on_middle_press(Message::CloseTab(id));
+            drops::zone(slot, self.drag.is_some(), move |over| {
+                Message::DraggedOver(Zone::Tab(id), over.then(|| location.clone()))
+            })
         });
         let new = widget::small_icon_button(
             Icon::Plus,
@@ -223,11 +247,25 @@ impl App {
         let files = Files::new(
             &tab.folder,
             self.palette,
+            &self.cut,
             |entry| self.art(entry),
             move |event| Message::Files(id, event),
         )
         .focused(self.path.is_none());
+        let files = match &self.drag {
+            Some(drag) => {
+                let spot = match drag.zone() {
+                    Some(Zone::Files(spot)) => Some(spot),
+                    _ => None,
+                };
+                files.dragged(spot)
+            }
+            None => files,
+        };
         let mut layers = stack![files];
+        if let Some(field) = self.name_field(tab) {
+            layers = layers.push(field);
+        }
         if let Some(note) = self.note(tab) {
             layers = layers.push(note);
         }
@@ -238,9 +276,62 @@ impl App {
                 1 => "1 match".to_owned(),
                 _ => format!("{} of {found}", typed.at + 1),
             };
-            layers = layers.push(self.pill_at_bottom(format!("{}   {count}", typed.text)));
+            layers = layers.push(self.pill_at_bottom(format!("{}   {count}", typed.text), None));
         }
         layers.into()
+    }
+
+    /// The field for a file's new name, in place of its old one.
+    fn name_field<'a>(&'a self, tab: &'a Tab) -> Option<Element<'a, Message>> {
+        const HEIGHT: f32 = 26.0;
+        const LEAST: f32 = 200.0;
+        let renaming = self.renaming.as_ref().filter(|it| it.tab == tab.id)?;
+        let folder = &tab.folder;
+        let position = folder.position(&renaming.file)?;
+        let geometry = folder.geometry();
+        let columns = columns::fitting(folder.size.width, folder.location.is_trash());
+        let place = geometry.name_place(position, files::name_end(&columns));
+        let grid = folder.view.mode == Mode::Grid;
+        let top = if grid {
+            place.y - 5.0
+        } else {
+            place.center_y() - HEIGHT / 2.0
+        } - folder.scroll;
+        if top < 0.0 || top > folder.size.height - HEIGHT {
+            return None;
+        }
+        let width = place
+            .width
+            .max(LEAST)
+            .min(folder.size.width - 2.0 * space::S);
+        let left = if grid {
+            place.center_x() - width / 2.0
+        } else {
+            place.x - space::S
+        };
+        let left = left.clamp(space::S, folder.size.width - width - space::S);
+        let palette = self.palette;
+        let field = text_input("Name", &renaming.text)
+            .id(changes::name_field())
+            .on_input(Message::NameEdited)
+            .on_submit(Message::NameDone)
+            .size(13)
+            .padding([4.0, space::S])
+            .width(width)
+            .style(style::input(palette, renaming.error.is_some()));
+        let mut content = column![field].spacing(space::XS);
+        if let Some(error) = &renaming.error {
+            let color = widget::distinct(palette.danger, error);
+            let error = container(text(error.clone()).size(12).color(color))
+                .padding([space::XS, space::S])
+                .style(widget::floating(palette));
+            content = content.push(error);
+        }
+        Some(
+            container(content)
+                .padding(Padding::default().top(top).left(left))
+                .into(),
+        )
     }
 
     pub(super) fn art(&self, entry: &Entry) -> Art {
@@ -393,10 +484,22 @@ impl App {
     }
 
     /// A short note over the lower end of the files.
-    fn pill_at_bottom(&self, words: String) -> Element<'_, Message> {
+    fn pill_at_bottom(
+        &self,
+        words: String,
+        action: Option<(&'static str, Command)>,
+    ) -> Element<'_, Message> {
         let palette = self.palette;
         let color = widget::distinct(palette.text, &words);
-        let pill = container(text(words).size(13).color(color))
+        let mut content = row![text(words).size(13).color(color)].align_y(Alignment::Center);
+        if let Some((label, command)) = action {
+            let action = button(text(label).size(13).color(palette.accent))
+                .padding([2.0, space::S])
+                .style(widget::ghost(palette, None))
+                .on_press(Message::Command(command));
+            content = content.push(action).spacing(space::S);
+        }
+        let pill = container(content)
             .padding([space::S, space::L])
             .style(move |_| container::Style {
                 text_color: Some(palette.text),

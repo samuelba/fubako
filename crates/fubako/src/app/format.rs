@@ -25,6 +25,15 @@ pub fn size(bytes: u64) -> String {
     format!("{value:.1} {unit}")
 }
 
+/// About how long this many seconds are, as `45 s`, `3 min` or `2 h 10 min`.
+pub fn duration(seconds: u64) -> String {
+    match seconds {
+        0..60 => format!("{} s", seconds.max(1)),
+        60..3600 => format!("{} min", seconds.div_ceil(60)),
+        _ => format!("{} h {} min", seconds / 3600, seconds % 3600 / 60),
+    }
+}
+
 /// `1 item`, `2 items`.
 pub fn count(count: usize, noun: &str) -> String {
     let s = if count == 1 { "" } else { "s" };
@@ -104,6 +113,12 @@ mod tests {
     fn counts_are_grouped() {
         assert_eq!(count(1, "item"), "1 item");
         assert_eq!(count(50_000, "item"), "50\u{2009}000 items");
+    }
+
+    #[test]
+    fn durations_are_rough() {
+        let words = [0, 59, 61, 7_800].map(duration);
+        assert_eq!(words, ["1 s", "59 s", "2 min", "2 h 10 min"]);
     }
 
     #[test]

@@ -35,6 +35,17 @@ pub enum Command {
     Open,
     OpenInTab,
     Bookmark,
+    Copy,
+    Cut,
+    Paste,
+    MakeLink,
+    Trash,
+    /// Removes for good.
+    Delete,
+    Rename,
+    NewFolder,
+    Undo,
+    Redo,
     Step(Step, bool),
     Escape,
 }
@@ -65,6 +76,12 @@ pub fn command(key: &Key, physical: Physical, modifiers: Modifiers) -> Option<Co
             'h' => Command::ToggleHidden,
             'd' => Command::Bookmark,
             'a' => Command::SelectAll,
+            'c' => Command::Copy,
+            'x' => Command::Cut,
+            'v' => Command::Paste,
+            'm' => Command::MakeLink,
+            'z' => Command::Undo,
+            'y' => Command::Redo,
             'o' => Command::Open,
             '1' => Command::Show(Mode::Grid),
             '2' => Command::Show(Mode::List),
@@ -76,6 +93,8 @@ pub fn command(key: &Key, physical: Physical, modifiers: Modifiers) -> Option<Co
         (true, false, true) => Some(match letter {
             'i' => Command::InvertSelection,
             't' => Command::ReopenTab,
+            'n' => Command::NewFolder,
+            'z' => Command::Redo,
             '+' | '=' | '*' => Command::Zoom(1),
             _ => return None,
         }),
@@ -95,6 +114,9 @@ fn plain(key: Named, shift: bool) -> Option<Command> {
         Named::Enter => Command::Open,
         Named::Escape => Command::Escape,
         Named::Backspace => Command::Up,
+        Named::Delete if shift => Command::Delete,
+        Named::Delete => Command::Trash,
+        Named::F2 => Command::Rename,
         Named::F5 => Command::Reload,
         Named::F9 => Command::ToggleSidebar,
         Named::F11 => Command::Fullscreen,
@@ -159,7 +181,7 @@ mod tests {
         };
         assert_eq!(l("l", Code::KeyL), Some(Command::EditPath));
         assert_eq!(l("д", Code::KeyL), Some(Command::EditPath));
-        assert_eq!(l("z", Code::KeyZ), None);
+        assert_eq!(l("j", Code::KeyJ), None);
     }
 
     #[test]

@@ -166,16 +166,18 @@ impl Location {
         }
     }
 
-    /// The last part of the name, as bytes the file system uses.
+    /// The last part of the name, as bytes the file system uses. `None` if a server has a name
+    /// that would lead elsewhere on this computer.
     pub fn file_name(&self) -> Option<OsString> {
         match self {
             Self::Local(path) => path.file_name().map(ToOwned::to_owned),
             Self::Remote(uri) => {
                 let (_, rest) = uri.split_once("://")?;
                 let (_, last) = rest.trim_end_matches('/').rsplit_once('/')?;
-                Some(OsString::from_vec(
-                    percent_decode(last.as_bytes()).collect(),
-                ))
+                let name: Vec<u8> = percent_decode(last.as_bytes()).collect();
+                let leads = name.iter().any(|byte| matches!(byte, b'/' | 0));
+                let possible = !leads && name != b"." && name != b"..";
+                possible.then(|| OsString::from_vec(name))
             }
         }
     }
@@ -263,6 +265,18 @@ mod tests {
 
     fn uri(text: &str) -> Location {
         Location::from_uri(text).unwrap()
+    }
+
+    #[test]
+    fn a_remote_name_cannot_lead_elsewhere() {
+        assert_eq!(uri("smb://h/s/a%20b").file_name(), Some("a b".into()));
+        for name in ["..%2F..%2Fa", "%2E%2E", "a%00"] {
+            assert_eq!(
+                uri(&format!("smb://h/s/{name}")).file_name(),
+                None,
+                "{name}"
+            );
+        }
     }
 
     #[test]
