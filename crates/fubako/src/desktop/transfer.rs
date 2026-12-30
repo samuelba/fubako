@@ -1,0 +1,938 @@
+//! Files dragged into, out of and across the window, and files on the clipboard.
+//!
+//! winit, under iced, takes no drops on Wayland, starts no drags and puts only text on the
+//! clipboard. So Fubako does that itself: it joins the window's own Wayland connection with an
+//! event queue and a data device of its own, as smithay-clipboard does for the clipboard.
+//!
+//! GNOME sends drops, and the clipboard, to only the data device a client made last, and the
+//! clipboard iced keeps makes one too. So the window [renews](Device::renew) its device each
+//! time it loses the keyboard, before anything can be dragged onto it, and as it starts a drag.
+//!
+//! A drag and an offer to the clipboard both need the serial of a recent input: the device
+//! listens to the pointer and keyboard for it.
+
+use std::collections::HashMap;
+use std::io::Read as _;
+use std::os::fd::AsFd as _;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use fubako_core::Location;
+use iced::Point;
+use iced::futures::Stream;
+use iced::futures::channel::mpsc;
+use wayland_client::backend::ObjectId;
+use wayland_client::protocol::wl_buffer::WlBuffer;
+use wayland_client::protocol::wl_compositor::WlCompositor;
+use wayland_client::protocol::wl_data_device::{self, WlDataDevice};
+use wayland_client::protocol::wl_data_device_manager::{DndAction, WlDataDeviceManager};
+use wayland_client::protocol::wl_data_offer::{self, WlDataOffer};
+use wayland_client::protocol::wl_data_source::{self, WlDataSource};
+use wayland_client::protocol::wl_keyboard::{self, WlKeyboard};
+use wayland_client::protocol::wl_pointer::{self, ButtonState, WlPointer};
+use wayland_client::protocol::wl_registry::{self, WlRegistry};
+use wayland_client::protocol::wl_seat::{self, Capability, WlSeat};
+use wayland_client::protocol::wl_shm::{self, WlShm};
+use wayland_client::protocol::wl_shm_pool::WlShmPool;
+use wayland_client::protocol::wl_surface::WlSurface;
+use wayland_client::{
+    Connection, Dispatch, Proxy, QueueHandle, WEnum, delegate_noop, event_created_child,
+};
+
+use super::uri_list::{self, Copied, GNOME_COPIED, KDE_CUT, URI_LIST};
+use super::wayland;
+
+/// Lists of files larger than this are not read.
+const MAX_BYTES: usize = 64 * 1024 * 1024;
+/// A source quiet for this long has stopped sending.
+const STALL_SECONDS: i64 = 5;
+
+/// What a drop does with the files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    Copy,
+    Move,
+}
+
+impl Action {
+    fn wanted(self) -> DndAction {
+        match self {
+            Self::Copy => DndAction::Copy,
+            Self::Move => DndAction::Move,
+        }
+    }
+
+    fn settled(action: DndAction) -> Option<Self> {
+        if action.contains(DndAction::Move) {
+            Some(Self::Move)
+        } else if action.contains(DndAction::Copy) {
+            Some(Self::Copy)
+        } else {
+            None
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum Event {
+    /// The device is ready; it is handed over once, before anything else.
+    Ready(Device),
+    /// Files are dragged over the window, now at this point of it.
+    Over(Point),
+    /// They left, or were let go where they cannot be dropped.
+    Left,
+    Dropped {
+        files: Vec<Location>,
+        action: Action,
+        at: Point,
+        /// They were dragged from this window.
+        own: bool,
+    },
+    /// A drag this window started is over; `None` when nobody took it.
+    Ended(Option<Action>),
+    /// The clipboard changed: it holds files, or not.
+    Clipboard { files: bool },
+}
+
+/// A picture that follows the pointer, as premultiplied BGRA.
+#[derive(Debug, Clone)]
+pub struct Picture {
+    pub width: u32,
+    pub height: u32,
+    pub scale: u32,
+    pub pixels: Vec<u8>,
+}
+
+/// The window's data device, shared with the thread that listens to it.
+#[derive(Clone)]
+pub struct Device(Arc<Mutex<Shared>>);
+
+impl std::fmt::Debug for Device {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Device").finish_non_exhaustive()
+    }
+}
+
+/// Bytes by the types they are offered as.
+type Offered = Arc<Vec<(&'static str, Vec<u8>)>>;
+
+struct Shared {
+    connection: Connection,
+    handle: QueueHandle<State>,
+    manager: Option<WlDataDeviceManager>,
+    compositor: Option<WlCompositor>,
+    shm: Option<WlShm>,
+    seats: Vec<Seat>,
+    /// What is on the clipboard, with the types it is offered as.
+    selection: Option<(WlDataOffer, Vec<String>)>,
+    /// What this window put on the clipboard, until something else is copied.
+    own: Option<(WlDataSource, Copied)>,
+    /// The serial of the window's latest input.
+    serial: Option<u32>,
+    /// The serial of the button held down in the window.
+    pressed: Option<u32>,
+    /// What is dragged over the window.
+    over: Option<Over>,
+    /// The drag this window started.
+    drag: Option<Drag>,
+}
+
+struct Over {
+    offer: WlDataOffer,
+    serial: u32,
+    at: Point,
+    action: Option<Action>,
+    /// What was last asked of the compositor, to ask only for changes.
+    asked: Asked,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Asked {
+    Nothing,
+    Refusal,
+    For(Action),
+}
+
+struct Drag {
+    source: WlDataSource,
+    files: Vec<Location>,
+    icon: Option<(WlSurface, WlBuffer)>,
+    action: Option<Action>,
+}
+
+impl Drag {
+    fn end(self) {
+        self.source.destroy();
+        if let Some((surface, buffer)) = self.icon {
+            surface.destroy();
+            buffer.destroy();
+        }
+    }
+}
+
+struct Seat {
+    proxy: WlSeat,
+    device: Option<WlDataDevice>,
+    pointer: Option<WlPointer>,
+    keyboard: Option<WlKeyboard>,
+}
+
+impl Shared {
+    /// Gives every seat a data device once there is a manager to make them.
+    fn attach(&mut self) {
+        let Some(manager) = &self.manager else {
+            return;
+        };
+        for seat in &mut self.seats {
+            if seat.device.is_none() {
+                seat.device = Some(manager.get_data_device(&seat.proxy, &self.handle, ()));
+            }
+        }
+    }
+
+    fn forget_selection(&mut self) {
+        if let Some((offer, _)) = self.selection.take() {
+            offer.destroy();
+        }
+    }
+
+    fn device(&self) -> Result<&WlDataDevice, String> {
+        self.seats
+            .iter()
+            .find_map(|seat| seat.device.as_ref())
+            .ok_or_else(|| "the window has no seat".to_owned())
+    }
+
+    fn flush(&self) -> Result<(), String> {
+        self.connection
+            .flush()
+            .map_err(|error| format!("cannot reach the compositor: {error}"))
+    }
+
+    /// A surface showing `picture`, for the compositor to draw beside the pointer.
+    fn icon(&self, picture: &Picture) -> Option<(WlSurface, WlBuffer)> {
+        let (compositor, shm) = (self.compositor.as_ref()?, self.shm.as_ref()?);
+        let (width, height) = (
+            i32::try_from(picture.width).ok()?,
+            i32::try_from(picture.height).ok()?,
+        );
+        let size = i32::try_from(picture.pixels.len()).ok()?;
+        if size == 0 || size != width * height * 4 {
+            return None;
+        }
+        let memory = rustix::fs::memfd_create("fubako-drag", rustix::fs::MemfdFlags::CLOEXEC)
+            .map(std::fs::File::from)
+            .ok()?;
+        std::io::Write::write_all(&mut &memory, &picture.pixels).ok()?;
+        let pool = shm.create_pool(memory.as_fd(), size, &self.handle, ());
+        let format = wl_shm::Format::Argb8888;
+        let buffer = pool.create_buffer(0, width, height, width * 4, format, &self.handle, ());
+        pool.destroy();
+        Some((compositor.create_surface(&self.handle, ()), buffer))
+    }
+}
+
+impl Device {
+    fn lock(&self) -> MutexGuard<'_, Shared> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Makes the data devices anew, so that they are the client's newest: GNOME sends drops and
+    /// the clipboard to that one alone.
+    ///
+    /// The old devices are kept, not released: GNOME may already have sent one an offer, and
+    /// libwayland drops an event for a released object without the offer it makes, after which
+    /// the next object the compositor makes breaks the connection.
+    pub fn renew(&self) {
+        let mut shared = self.lock();
+        if shared.drag.is_some() || shared.over.is_some() {
+            return;
+        }
+        shared.forget_selection();
+        for seat in &mut shared.seats {
+            seat.device = None;
+        }
+        shared.attach();
+        if let Err(error) = shared.flush() {
+            tracing::debug!(%error, "cannot renew the data device");
+        }
+    }
+
+    /// Starts dragging `files` out of `window`, whose button must be held down. From then on
+    /// the compositor has the pointer: the window gets [`Event`]s instead of pointer events, and
+    /// no release of the button.
+    pub fn drag(
+        &self,
+        window: &dyn iced::window::Window,
+        files: Vec<Location>,
+        picture: Option<&Picture>,
+    ) -> Result<(), String> {
+        // The files may be dropped on this very window.
+        self.renew();
+        let mut shared = self.lock();
+        let surface = wayland::surface(window, &shared.connection)?;
+        let serial = shared.pressed.ok_or("no button is held down")?;
+        let manager = shared
+            .manager
+            .as_ref()
+            .ok_or("the compositor has no drag and drop")?;
+        if manager.version() < 3 {
+            return Err("the compositor's drag and drop is too old".to_owned());
+        }
+        let copied = Copied { files, cut: false };
+        let offered: Offered = Arc::new(vec![
+            (URI_LIST, uri_list::write(&copied.files).into_bytes()),
+            ("text/plain;charset=utf-8", copied.as_text().into_bytes()),
+        ]);
+        let source = manager.create_data_source(&shared.handle, Arc::clone(&offered));
+        for (kind, _) in offered.iter() {
+            source.offer((*kind).to_owned());
+        }
+        source.set_actions(DndAction::Copy | DndAction::Move);
+        let icon = picture.and_then(|picture| shared.icon(picture));
+        shared.device()?.start_drag(
+            Some(&source),
+            &surface,
+            icon.as_ref().map(|(surface, _)| surface),
+            serial,
+        );
+        if let (Some((surface, buffer)), Some(picture)) = (&icon, picture) {
+            let scale = i32::try_from(picture.scale.max(1)).unwrap_or(1);
+            if surface.version() >= 3 {
+                surface.set_buffer_scale(scale);
+            }
+            // Beside the pointer, so it does not cover what is under it.
+            surface.attach(Some(buffer), 0, 0);
+            if surface.version() >= 5 {
+                surface.offset(10, 6);
+            }
+            surface.damage(0, 0, i32::MAX, i32::MAX);
+            surface.commit();
+        }
+        shared.pressed = None;
+        shared.drag = Some(Drag {
+            source,
+            files: copied.files,
+            icon,
+            action: None,
+        });
+        shared.flush()
+    }
+
+    /// Says what dropping here would do: `None` when nothing can be dropped here. The compositor
+    /// has the last word, as it knows the keys held down.
+    pub fn propose(&self, action: Option<Action>) {
+        let mut shared = self.lock();
+        let Some(over) = &mut shared.over else {
+            return;
+        };
+        let asked = action.map_or(Asked::Refusal, Asked::For);
+        if over.asked == asked {
+            return;
+        }
+        over.asked = asked;
+        if let Some(action) = action {
+            over.offer.accept(over.serial, Some(URI_LIST.to_owned()));
+            over.offer
+                .set_actions(DndAction::Copy | DndAction::Move, action.wanted());
+        } else {
+            over.offer.accept(over.serial, None);
+            over.offer
+                .set_actions(DndAction::empty(), DndAction::empty());
+        }
+        if let Err(error) = shared.flush() {
+            tracing::debug!(%error, "cannot answer the drag");
+        }
+    }
+
+    /// Puts files on the clipboard, for as long as the window is open. The window must have the
+    /// keyboard.
+    pub fn copy(&self, copied: Copied) -> Result<(), String> {
+        let mut shared = self.lock();
+        let manager = shared
+            .manager
+            .as_ref()
+            .ok_or("the compositor has no clipboard")?;
+        let serial = shared.serial.ok_or("the window has had no input yet")?;
+        let text = copied.as_text().into_bytes();
+        let mut offered = vec![
+            (GNOME_COPIED, copied.write_gnome().into_bytes()),
+            (URI_LIST, uri_list::write(&copied.files).into_bytes()),
+            ("text/plain;charset=utf-8", text.clone()),
+            ("UTF8_STRING", text.clone()),
+            ("text/plain", text),
+        ];
+        if copied.cut {
+            offered.push((KDE_CUT, b"1".to_vec()));
+        }
+        let offered: Offered = Arc::new(offered);
+        let source = manager.create_data_source(&shared.handle, Arc::clone(&offered));
+        for (kind, _) in offered.iter() {
+            source.offer((*kind).to_owned());
+        }
+        shared.device()?.set_selection(Some(&source), serial);
+        shared.flush()?;
+        shared.own = Some((source, copied));
+        Ok(())
+    }
+
+    /// Takes back what this window put on the clipboard, as after pasting cut files.
+    pub fn forget(&self) {
+        let mut shared = self.lock();
+        let Some((source, _)) = shared.own.take() else {
+            return;
+        };
+        if let (Ok(device), Some(serial)) = (shared.device(), shared.serial) {
+            device.set_selection(None, serial);
+        }
+        source.destroy();
+        let _ = shared.flush();
+    }
+
+    /// The files on the clipboard. Blocks until their source has sent them all.
+    pub fn paste(&self) -> Option<Copied> {
+        let (connection, offer, types) = {
+            let shared = self.lock();
+            if let Some((_, copied)) = &shared.own {
+                return Some(copied.clone());
+            }
+            let (offer, types) = shared.selection.as_ref()?;
+            (shared.connection.clone(), offer.clone(), types.clone())
+        };
+        let read = |kind: &str| {
+            if !types.iter().any(|offered| offered == kind) {
+                return None;
+            }
+            receive(&connection, &offer, kind)
+                .inspect_err(|error| tracing::warn!(%error, "cannot read the clipboard"))
+                .ok()
+                .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+        };
+        if let Some(copied) = read(GNOME_COPIED).and_then(|text| Copied::read_gnome(&text)) {
+            return Some(copied);
+        }
+        let files = uri_list::read(&read(URI_LIST)?);
+        let cut = read(KDE_CUT).is_some_and(|flag| flag.trim() == "1");
+        (!files.is_empty()).then_some(Copied { files, cut })
+    }
+
+    /// The files this window cut, which show dimmed until they are pasted.
+    pub fn cut_files(&self) -> Vec<Location> {
+        match &self.lock().own {
+            Some((_, copied)) if copied.cut => copied.files.clone(),
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// What is dragged over the windows of `display`, an address from [`wayland::display`], and what
+/// is on the clipboard, for as long as the stream is kept.
+pub fn events(display: usize) -> impl Stream<Item = Event> {
+    let (sender, receiver) = mpsc::unbounded();
+    let spawned = std::thread::Builder::new()
+        .name("fubako-transfer".into())
+        .spawn(move || {
+            if let Err(error) = listen(display, sender) {
+                tracing::warn!(%error, "no drag and drop or file clipboard");
+            }
+        });
+    if let Err(error) = spawned {
+        tracing::warn!(%error, "no drag and drop or file clipboard");
+    }
+    receiver
+}
+
+fn listen(display: usize, sender: mpsc::UnboundedSender<Event>) -> Result<(), String> {
+    let connection = wayland::join(display);
+    let mut queue = connection.new_event_queue();
+    let handle = queue.handle();
+    connection.display().get_registry(&handle, ());
+    let device = Device(Arc::new(Mutex::new(Shared {
+        connection: connection.clone(),
+        handle,
+        manager: None,
+        compositor: None,
+        shm: None,
+        seats: Vec::new(),
+        selection: None,
+        own: None,
+        serial: None,
+        pressed: None,
+        over: None,
+        drag: None,
+    })));
+    let mut state = State {
+        connection,
+        sender,
+        device: device.clone(),
+        offers: HashMap::new(),
+    };
+    queue
+        .roundtrip(&mut state)
+        .map_err(|error| error.to_string())?;
+    if device.lock().manager.is_none() {
+        return Err("the compositor has no drag and drop".to_owned());
+    }
+    state.send(Event::Ready(device));
+    while !state.sender.is_closed() {
+        queue
+            .blocking_dispatch(&mut state)
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+struct State {
+    connection: Connection,
+    sender: mpsc::UnboundedSender<Event>,
+    device: Device,
+    /// The types of the offers made so far.
+    offers: HashMap<ObjectId, Vec<String>>,
+}
+
+impl State {
+    fn send(&self, event: Event) {
+        let _ = self.sender.unbounded_send(event);
+    }
+
+    /// Reads what was dropped, on a thread of its own as the source may be slow, and hands it on.
+    fn take(&self, over: Over) {
+        let Some(action) = over.action.filter(|_| matches!(over.asked, Asked::For(_))) else {
+            over.offer.destroy();
+            self.flush();
+            self.send(Event::Left);
+            return;
+        };
+        let at = over.at;
+        // This thread also answers for our own source, so an own drag must not be read from it.
+        let own = self
+            .device
+            .lock()
+            .drag
+            .as_ref()
+            .map(|drag| drag.files.clone());
+        if let Some(files) = own {
+            over.offer.finish();
+            over.offer.destroy();
+            self.flush();
+            self.send(Event::Dropped {
+                files,
+                action,
+                at,
+                own: true,
+            });
+            return;
+        }
+        let (connection, sender) = (self.connection.clone(), self.sender.clone());
+        let spawned = std::thread::Builder::new()
+            .name("fubako-drop".into())
+            .spawn(move || {
+                let read = receive(&connection, &over.offer, URI_LIST);
+                if read.is_ok() {
+                    over.offer.finish();
+                }
+                over.offer.destroy();
+                let _ = connection.flush();
+                let event = match read {
+                    Ok(bytes) => Event::Dropped {
+                        files: uri_list::read(&String::from_utf8_lossy(&bytes)),
+                        action,
+                        at,
+                        own: false,
+                    },
+                    Err(error) => {
+                        tracing::warn!(%error, "cannot read what was dropped");
+                        Event::Left
+                    }
+                };
+                let _ = sender.unbounded_send(event);
+            });
+        if let Err(error) = spawned {
+            tracing::warn!(%error, "cannot read what was dropped");
+            self.send(Event::Left);
+        }
+    }
+
+    fn flush(&self) {
+        if let Err(error) = self.connection.flush() {
+            tracing::debug!(%error, "cannot reach the compositor");
+        }
+    }
+}
+
+fn receive(connection: &Connection, offer: &WlDataOffer, kind: &str) -> std::io::Result<Vec<u8>> {
+    let (read, write) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC)?;
+    offer.receive(kind.to_owned(), write.as_fd());
+    connection.flush().map_err(std::io::Error::other)?;
+    drop(write);
+    read_all(std::fs::File::from(read))
+}
+
+/// Everything until the source closes the pipe; a source that stalls or sends too much is cut
+/// off with an error.
+fn read_all(mut pipe: std::fs::File) -> std::io::Result<Vec<u8>> {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    let mut bytes = Vec::new();
+    let mut chunk = vec![0; 64 * 1024];
+    loop {
+        let mut ready = [PollFd::new(&pipe, PollFlags::IN)];
+        let wait = Timespec {
+            tv_sec: STALL_SECONDS,
+            tv_nsec: 0,
+        };
+        if poll(&mut ready, Some(&wait))? == 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "the source stopped sending",
+            ));
+        }
+        let read = pipe.read(&mut chunk)?;
+        if read == 0 {
+            return Ok(bytes);
+        }
+        bytes.extend_from_slice(&chunk[..read]);
+        if bytes.len() > MAX_BYTES {
+            return Err(std::io::Error::other("the list of files is too long"));
+        }
+    }
+}
+
+#[allow(clippy::cast_possible_truncation)] // a window is far smaller than f32 can count
+fn point(x: f64, y: f64) -> Point {
+    Point::new(x as f32, y as f32)
+}
+
+fn holds_files(types: &[String]) -> bool {
+    types
+        .iter()
+        .any(|kind| kind == URI_LIST || kind == GNOME_COPIED)
+}
+
+impl Dispatch<WlRegistry, ()> for State {
+    fn event(
+        state: &mut Self,
+        registry: &WlRegistry,
+        event: wl_registry::Event,
+        (): &(),
+        _: &Connection,
+        handle: &QueueHandle<Self>,
+    ) {
+        let wl_registry::Event::Global {
+            name,
+            interface,
+            version,
+        } = event
+        else {
+            return;
+        };
+        let mut shared = state.device.lock();
+        match interface.as_str() {
+            "wl_data_device_manager" => {
+                shared.manager = Some(registry.bind(name, version.min(3), handle, ()));
+            }
+            "wl_compositor" => {
+                shared.compositor = Some(registry.bind(name, version.min(5), handle, ()));
+            }
+            "wl_shm" => shared.shm = Some(registry.bind(name, 1, handle, ())),
+            "wl_seat" => shared.seats.push(Seat {
+                proxy: registry.bind(name, 1, handle, ()),
+                device: None,
+                pointer: None,
+                keyboard: None,
+            }),
+            _ => return,
+        }
+        shared.attach();
+    }
+}
+
+impl Dispatch<WlSeat, ()> for State {
+    fn event(
+        state: &mut Self,
+        seat: &WlSeat,
+        event: wl_seat::Event,
+        (): &(),
+        _: &Connection,
+        handle: &QueueHandle<Self>,
+    ) {
+        let wl_seat::Event::Capabilities {
+            capabilities: WEnum::Value(capabilities),
+        } = event
+        else {
+            return;
+        };
+        let mut shared = state.device.lock();
+        let Some(found) = shared.seats.iter_mut().find(|found| found.proxy == *seat) else {
+            return;
+        };
+        if capabilities.contains(Capability::Pointer) && found.pointer.is_none() {
+            found.pointer = Some(seat.get_pointer(handle, ()));
+        }
+        if capabilities.contains(Capability::Keyboard) && found.keyboard.is_none() {
+            found.keyboard = Some(seat.get_keyboard(handle, ()));
+        }
+    }
+}
+
+impl Dispatch<WlPointer, ()> for State {
+    fn event(
+        state: &mut Self,
+        _: &WlPointer,
+        event: wl_pointer::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let mut shared = state.device.lock();
+        match event {
+            wl_pointer::Event::Enter { serial, .. } => shared.serial = Some(serial),
+            wl_pointer::Event::Leave { .. } => shared.pressed = None,
+            wl_pointer::Event::Button {
+                serial,
+                state: WEnum::Value(button),
+                ..
+            } => {
+                shared.serial = Some(serial);
+                shared.pressed = (button == ButtonState::Pressed).then_some(serial);
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<WlKeyboard, ()> for State {
+    fn event(
+        state: &mut Self,
+        _: &WlKeyboard,
+        event: wl_keyboard::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_keyboard::Event::Enter { serial, .. } | wl_keyboard::Event::Key { serial, .. } =
+            event
+        {
+            state.device.lock().serial = Some(serial);
+        }
+    }
+}
+
+impl Dispatch<WlDataSource, Offered> for State {
+    fn event(
+        state: &mut Self,
+        source: &WlDataSource,
+        event: wl_data_source::Event,
+        offered: &Offered,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_data_source::Event::Send { mime_type, fd } => {
+                let offered = Arc::clone(offered);
+                // A reader as slow as it likes must not hold up the queue.
+                let spawned = std::thread::Builder::new()
+                    .name("fubako-copy".into())
+                    .spawn(move || {
+                        use std::io::Write as _;
+                        let Some((_, bytes)) = offered.iter().find(|(kind, _)| *kind == mime_type)
+                        else {
+                            return;
+                        };
+                        if let Err(error) = std::fs::File::from(fd).write_all(bytes) {
+                            tracing::debug!(%error, "cannot hand over the files");
+                        }
+                    });
+                if let Err(error) = spawned {
+                    tracing::warn!(%error, "cannot hand over the files");
+                }
+            }
+            wl_data_source::Event::Action {
+                dnd_action: WEnum::Value(action),
+            } => {
+                if let Some(drag) = &mut state.device.lock().drag {
+                    drag.action = Action::settled(action);
+                }
+            }
+            wl_data_source::Event::DndFinished => {
+                let drag = state.device.lock().drag.take();
+                let action = drag.as_ref().and_then(|drag| drag.action);
+                if let Some(drag) = drag {
+                    drag.end();
+                }
+                state.send(Event::Ended(action));
+            }
+            wl_data_source::Event::Cancelled => {
+                let mut shared = state.device.lock();
+                if shared
+                    .drag
+                    .as_ref()
+                    .is_some_and(|drag| drag.source == *source)
+                {
+                    let drag = shared.drag.take();
+                    drop(shared);
+                    if let Some(drag) = drag {
+                        drag.end();
+                    }
+                    state.send(Event::Ended(None));
+                    return;
+                }
+                if shared.own.as_ref().is_some_and(|(own, _)| own == source) {
+                    shared.own = None;
+                }
+                drop(shared);
+                source.destroy();
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<WlDataDevice, ()> for State {
+    fn event(
+        state: &mut Self,
+        _: &WlDataDevice,
+        event: wl_data_device::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_data_device::Event::DataOffer { id } => {
+                state.offers.insert(id.id(), Vec::new());
+            }
+            wl_data_device::Event::Enter {
+                serial,
+                x,
+                y,
+                id: Some(offer),
+                ..
+            } => {
+                let types = state.offers.get(&offer.id()).map_or(&[][..], Vec::as_slice);
+                if offer.version() < 3 || !types.iter().any(|kind| kind == URI_LIST) {
+                    offer.accept(serial, None);
+                    state.offers.remove(&offer.id());
+                    offer.destroy();
+                    return;
+                }
+                let at = point(x, y);
+                let old = state.device.lock().over.replace(Over {
+                    offer,
+                    serial,
+                    at,
+                    action: None,
+                    asked: Asked::Nothing,
+                });
+                if let Some(old) = old {
+                    state.offers.remove(&old.offer.id());
+                    old.offer.destroy();
+                }
+                state.send(Event::Over(at));
+            }
+            wl_data_device::Event::Motion { x, y, .. } => {
+                let at = point(x, y);
+                let mut shared = state.device.lock();
+                let Some(over) = &mut shared.over else {
+                    return;
+                };
+                over.at = at;
+                drop(shared);
+                state.send(Event::Over(at));
+            }
+            wl_data_device::Event::Leave => {
+                let over = state.device.lock().over.take();
+                if let Some(over) = over {
+                    state.offers.remove(&over.offer.id());
+                    over.offer.destroy();
+                    state.send(Event::Left);
+                }
+            }
+            wl_data_device::Event::Drop => {
+                let over = state.device.lock().over.take();
+                if let Some(over) = over {
+                    state.offers.remove(&over.offer.id());
+                    state.take(over);
+                }
+            }
+            wl_data_device::Event::Selection { id } => {
+                let types = id
+                    .as_ref()
+                    .and_then(|offer| state.offers.remove(&offer.id()))
+                    .unwrap_or_default();
+                let files = holds_files(&types);
+                let mut shared = state.device.lock();
+                shared.forget_selection();
+                shared.selection = id.map(|offer| (offer, types));
+                drop(shared);
+                state.send(Event::Clipboard { files });
+            }
+            _ => {}
+        }
+    }
+
+    event_created_child!(State, WlDataDevice, [
+        wl_data_device::EVT_DATA_OFFER_OPCODE => (WlDataOffer, ()),
+    ]);
+}
+
+impl Dispatch<WlDataOffer, ()> for State {
+    fn event(
+        state: &mut Self,
+        offer: &WlDataOffer,
+        event: wl_data_offer::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_data_offer::Event::Offer { mime_type } => {
+                if let Some(types) = state.offers.get_mut(&offer.id()) {
+                    types.push(mime_type);
+                }
+            }
+            wl_data_offer::Event::Action {
+                dnd_action: WEnum::Value(action),
+            } => {
+                let mut shared = state.device.lock();
+                if let Some(over) = shared.over.as_mut().filter(|over| over.offer == *offer) {
+                    over.action = Action::settled(action);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+delegate_noop!(State: ignore WlDataDeviceManager);
+delegate_noop!(State: ignore WlCompositor);
+delegate_noop!(State: ignore WlSurface);
+delegate_noop!(State: ignore WlShm);
+delegate_noop!(State: ignore WlShmPool);
+delegate_noop!(State: ignore WlBuffer);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pipes_are_read_to_the_end() {
+        let (read, write) = rustix::pipe::pipe().unwrap();
+        let mut write = std::fs::File::from(write);
+        std::io::Write::write_all(&mut write, b"file:///tmp/a.png\r\n").unwrap();
+        drop(write);
+        let bytes = read_all(std::fs::File::from(read)).unwrap();
+        assert_eq!(bytes, b"file:///tmp/a.png\r\n");
+    }
+
+    #[test]
+    fn a_move_wins_only_when_the_compositor_settled_on_it() {
+        assert_eq!(Action::settled(DndAction::Move), Some(Action::Move));
+        assert_eq!(Action::settled(DndAction::Copy), Some(Action::Copy));
+        assert_eq!(Action::settled(DndAction::empty()), None);
+    }
+
+    #[test]
+    fn only_lists_of_files_count_as_files() {
+        assert!(holds_files(&["text/plain".into(), URI_LIST.into()]));
+        assert!(holds_files(&[GNOME_COPIED.into()]));
+        assert!(!holds_files(&["text/plain".into()]));
+    }
+}

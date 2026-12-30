@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3a404d"/>
+      <stop offset="1" stop-color="#1b1e25"/>
+    </linearGradient>
+    <linearGradient id="inside" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#6b2413"/>
+      <stop offset="1" stop-color="#a53a1c"/>
+    </linearGradient>
+    <linearGradient id="paper" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fbf8f2"/>
+      <stop offset="1" stop-color="#dcd6ca"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffe7a8"/>
+      <stop offset="1" stop-color="#ffc861"/>
+    </linearGradient>
+    <linearGradient id="cord" gradientUnits="userSpaceOnUse" x1="0" y1="70" x2="0" y2="108">
+      <stop offset="0" stop-color="#f08a4b"/>
+      <stop offset="1" stop-color="#e4572e"/>
+    </linearGradient>
+  </defs>
+  <!-- shadow and the red lacquer inside of the box -->
+  <rect x="8" y="50" width="112" height="70" rx="14" fill="#000" opacity="0.18"/>
+  <path d="M20 40 H108 A8 8 0 0 1 116 47 L118 62 H10 L12 47 A8 8 0 0 1 20 40 Z" fill="url(#inside)"/>
+  <!-- the letters in it -->
+  <rect x="24" y="10" width="66" height="70" rx="6" fill="url(#gold)"/>
+  <rect x="32" y="19" width="72" height="70" rx="6" fill="url(#paper)"/>
+  <path d="M42 32 H80 M42 42 H94" stroke="#b9b1a2" stroke-width="4" stroke-linecap="round"/>
+  <!-- the front, black lacquer -->
+  <rect x="8" y="54" width="112" height="62" rx="14" fill="url(#body)"/>
+  <rect x="20" y="57" width="88" height="2" rx="1" fill="#fff" opacity="0.22"/>
+  <!-- the cord around it, knotted -->
+  <path d="M8 81 H120 V89 H8 Z" fill="url(#cord)"/>
+  <path d="M61 88 L52 106 M67 88 L76 106" stroke="url(#cord)" stroke-width="7" stroke-linecap="round"/>
+  <rect x="54" y="75" width="20" height="20" rx="7" fill="#f7a06a"/>
+  <rect x="57" y="78" width="14" height="14" rx="5" fill="#e4572e"/>
+</svg>

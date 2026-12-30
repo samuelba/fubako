@@ -1,0 +1,38 @@
+[package]
+name = "fubako"
+description = "A file manager for Linux"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+directories.workspace = true
+fubako-archive.workspace = true
+fubako-core.workspace = true
+fubako-sync.workspace = true
+fubako-ui.workspace = true
+fubako-update.workspace = true
+futures.workspace = true
+iced.workspace = true
+rustix.workspace = true
+serde.workspace = true
+tokio = { workspace = true, features = ["signal"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true
+wayland-backend = { version = "0.3", features = ["client_system"] }
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", default-features = false, features = ["client", "staging"] }
+zbus = { version = "6", default-features = false, features = ["tokio", "proxy", "service"] }
+
+[dev-dependencies]
+iced_test = "0.14"
+tempfile.workspace = true
+
+[lints]
+workspace = true

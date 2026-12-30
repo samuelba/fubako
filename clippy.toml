@@ -1,0 +1,1 @@
+doc-valid-idents = ["GLib", "GVfs", "GIO", "GNOME", "OneDrive", "WebDAV", ".."]

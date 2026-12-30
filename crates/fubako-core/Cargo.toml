@@ -1,0 +1,25 @@
+[package]
+name = "fubako-core"
+description = "Fubako's file system layer: folders, file operations, bookmarks and mounts"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+gio.workspace = true
+glib.workspace = true
+percent-encoding.workspace = true
+rustix.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
