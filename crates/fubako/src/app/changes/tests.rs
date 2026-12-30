@@ -64,7 +64,7 @@ async fn follow(
 }
 
 async fn finish(app: &mut App, request: Request, purpose: Purpose) {
-    let (id, events) = app.begin(request, purpose);
+    let (id, events) = app.begin(request.into(), purpose);
     follow(app, id, &mut Box::pin(events)).await;
 }
 
@@ -85,7 +85,7 @@ async fn a_conflict_is_asked_about_and_answered() {
         files: vec![Location::local(folder.path().join("a"))],
         into: Location::local(folder.path().join("to")),
     };
-    let (id, events) = app.begin(request, Purpose::Plain);
+    let (id, events) = app.begin(request.into(), Purpose::Plain);
     let mut events = Box::pin(events);
     follow(&mut app, id, &mut events).await;
     assert!(app.is_blocked());
@@ -110,7 +110,7 @@ async fn escape_cancels_what_asks() {
         files: files.into(),
         into: Location::local(folder.path().join("to")),
     };
-    let (id, events) = app.begin(request, Purpose::Plain);
+    let (id, events) = app.begin(request.into(), Purpose::Plain);
     let mut events = Box::pin(events);
     follow(&mut app, id, &mut events).await;
     press(&mut app, Named::Escape);
@@ -259,7 +259,7 @@ async fn deleting_for_good_asks_first() {
 async fn a_busy_window_asks_before_it_closes() {
     let (mut app, _folder) = app(&["a"]);
     let request = Request::Trash(Vec::new());
-    app.jobs.push(Job::new(7, &request, Purpose::Plain));
+    app.jobs.push(Job::new(7, &request.into(), Purpose::Plain));
     let window = window::Id::unique();
     let _ = app.update(Message::CloseRequested(window));
     assert_eq!(app.confirm, Some(Confirm::Close(window)));
@@ -342,7 +342,7 @@ async fn trouble_is_told_and_can_be_skipped() {
         files: vec![gone, Location::local(folder.path().join("a"))],
         into: Location::local(folder.path()),
     };
-    let (id, events) = app.begin(request, Purpose::Plain);
+    let (id, events) = app.begin(request.into(), Purpose::Plain);
     let mut events = Box::pin(events);
     follow(&mut app, id, &mut events).await;
     let Some((_, Question::Trouble { trouble, .. })) = app.question() else {
@@ -380,7 +380,7 @@ async fn a_finished_move_keeps_what_was_copied_since() {
         files: at("a"),
         into,
     };
-    let (id, events) = app.begin(request, Purpose::PasteCut);
+    let (id, events) = app.begin(request.into(), Purpose::PasteCut);
     let _ = app.copy_files(at("b"), false);
     follow(&mut app, id, &mut Box::pin(events)).await;
     assert_eq!(

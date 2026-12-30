@@ -7,7 +7,7 @@ use fubako_core::{Entry, Location};
 use fubako_ui::art::Art;
 use fubako_ui::icon::Icon;
 use fubako_ui::widget::mix;
-use fubako_ui::{Palette, radius};
+use fubako_ui::{Palette, radius, space};
 use iced::advanced::mouse::{Click, click};
 use iced::advanced::svg::{Renderer as _, Svg};
 use iced::advanced::text::Alignment;
@@ -51,6 +51,8 @@ pub enum Event {
     MiddleClicked(usize),
     /// The context menu is wanted for a file or the folder, at a point of the window.
     Menu(Option<usize>, Point),
+    /// It is wanted by key, for what is selected.
+    MenuByKey(Point),
     /// A file is being dragged.
     Dragged(usize),
     BandStarted(Modifiers),
@@ -198,6 +200,21 @@ impl<Message> Files<'_, Message> {
         Point::new(
             pointer.x - bounds.x,
             pointer.y - bounds.y + self.folder.scroll,
+        )
+    }
+
+    /// Where a menu opens by key: at the selected file, or in the corner.
+    fn menu_place(&self, bounds: Rectangle) -> Point {
+        let corner = Point::new(bounds.x + space::L, bounds.y + space::L);
+        let selected = |position: &usize| self.folder.is_selected(*position);
+        let Some(position) = self.folder.cursor().filter(selected) else {
+            return corner;
+        };
+        let icon = self.folder.geometry().icon_place(position);
+        let below = icon.center_y() - self.folder.scroll;
+        Point::new(
+            bounds.x + icon.center_x(),
+            bounds.y + below.clamp(0.0, bounds.height),
         )
     }
 
@@ -576,6 +593,15 @@ impl<Message> Files<'_, Message> {
     }
 }
 
+fn asks_for_menu(key: &keyboard::Key, modifiers: Modifiers) -> bool {
+    use keyboard::key::Named;
+    match key {
+        keyboard::Key::Named(Named::ContextMenu) => true,
+        keyboard::Key::Named(Named::F10) => modifiers == Modifiers::SHIFT,
+        _ => false,
+    }
+}
+
 fn round() -> Border {
     Border {
         radius: radius::PILL.into(),
@@ -639,6 +665,12 @@ impl<Message> Widget<Message, Theme, Renderer> for Files<'_, Message> {
             }
             Input::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
                 state.modifiers = *modifiers;
+            }
+            Input::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. })
+                if self.focused && asks_for_menu(key, *modifiers) =>
+            {
+                self.tell(shell, Event::MenuByKey(self.menu_place(bounds)));
+                shell.capture_event();
             }
             Input::Mouse(mouse::Event::ButtonPressed(button)) => {
                 let Some(at) = over else {
@@ -712,6 +744,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Files<'_, Message> {
         let Some(clip) = view.intersection(viewport) else {
             return;
         };
+        fubako_ui::widget::drawn_by(renderer);
         state.labels.next_frame();
         let scene = Scene {
             labels: &state.labels,

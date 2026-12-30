@@ -8,6 +8,7 @@ mod copy;
 mod delete;
 mod leave;
 pub mod names;
+mod root;
 mod trash;
 
 use std::collections::HashMap;

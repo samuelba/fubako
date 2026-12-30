@@ -3,12 +3,14 @@
 use std::collections::HashSet;
 
 use fubako_core::Location;
+use fubako_core::entry::split_extension;
 use fubako_core::ops::{Answer, Change, Choice, Done, Remedy, Request, names};
 use iced::widget::{Id, operation};
 use iced::{Task, window};
 use unicode_segmentation::UnicodeSegmentation as _;
 
-use super::jobs::{self, Job, Purpose, Question};
+use super::archives::Secret;
+use super::jobs::{self, Job, Purpose, Question, Work};
 use super::keys::Command;
 use super::{App, Message, Toast, format, tab};
 use crate::desktop::uri_list::Copied;
@@ -53,7 +55,7 @@ pub struct History {
 
 impl History {
     /// Takes in what an operation changed.
-    fn record(&mut self, change: Option<Change>, lasting: bool, purpose: Purpose) {
+    pub(super) fn record(&mut self, change: Option<Change>, lasting: bool, purpose: Purpose) {
         let Some(change) = change else {
             if lasting && purpose != Purpose::Undo {
                 self.redo.clear();
@@ -88,7 +90,7 @@ impl App {
         let here = self.tab().location().clone();
         let files = self.selected_files();
         match command {
-            Command::Paste => return self.paste(),
+            Command::Paste => return self.paste(here),
             Command::Undo => return self.revert(Purpose::Undo),
             Command::Redo => return self.revert(Purpose::Redo),
             Command::NewFolder => return self.new_folder(),
@@ -110,8 +112,8 @@ impl App {
     }
 
     /// Starts a file operation.
-    pub(super) fn start(&mut self, request: Request, purpose: Purpose) -> Task<Message> {
-        let (id, events) = self.begin(request, purpose);
+    pub(super) fn start(&mut self, work: impl Into<Work>, purpose: Purpose) -> Task<Message> {
+        let (id, events) = self.begin(work.into(), purpose);
         let shown = Task::perform(tokio::time::sleep(jobs::PATIENCE), move |()| {
             Message::JobShown(id)
         });
@@ -123,14 +125,14 @@ impl App {
 
     pub(super) fn begin(
         &mut self,
-        request: Request,
+        work: Work,
         purpose: Purpose,
     ) -> (jobs::Id, impl futures::Stream<Item = jobs::Event> + use<>) {
         // It speaks of an earlier change, and may offer to undo or redo that one.
         self.toast = None;
         self.next_job += 1;
-        let job = Job::new(self.next_job, &request, purpose);
-        let events = job.run(request, &self.turns);
+        let job = Job::new(self.next_job, &work, purpose);
+        let events = job.run(work, &self.turns);
         let id = job.id;
         self.jobs.push(job);
         (id, events)
@@ -148,7 +150,8 @@ impl App {
             jobs::Event::Waiting => job.waiting = true,
             jobs::Event::Progress(progress) => job.advance(progress),
             // Nobody is asked about what is to stop; dropping the question answers it.
-            jobs::Event::Conflict(..) | jobs::Event::Trouble(..) if job.cancelled => {}
+            jobs::Event::Conflict(..) | jobs::Event::Trouble(..) | jobs::Event::Password(..)
+                if job.cancelled => {}
             jobs::Event::Conflict(conflict, reply) => {
                 job.question = Some(Question::Conflict {
                     conflict,
@@ -158,6 +161,15 @@ impl App {
             }
             jobs::Event::Trouble(trouble, reply) => {
                 job.question = Some(Question::Trouble { trouble, reply });
+            }
+            jobs::Event::Password(archive, wrong, reply) => {
+                job.question = Some(Question::Password {
+                    archive,
+                    wrong,
+                    typed: Secret::default(),
+                    shown: false,
+                    reply,
+                });
             }
             jobs::Event::Done(done) => return self.job_done(id, done),
             jobs::Event::Lost => {
@@ -191,6 +203,11 @@ impl App {
                 tasks.push(self.toast_with(words, Some(("Undo", Command::Undo))));
                 None
             }
+            (Some(_), Purpose::Archive) if done.skipped > 0 => {
+                let count = format::count(done.skipped, "item");
+                tasks.push(self.toast(format!("{count} of the archive could not be kept")));
+                None
+            }
             _ => None,
         };
         if let Some((words, command)) = said {
@@ -217,11 +234,13 @@ impl App {
             .filter(|tab| !tab.location().is_local())
         {
             let id = tab.id;
-            tasks.push(tab.reload().map(move |event| Message::Tab(id, event)));
+            tasks.push(tab.refresh().map(move |event| Message::Tab(id, event)));
         }
         let here = self.tab().location().clone();
         let made = done.select.first();
+        // An open menu is for the files selected now.
         if job.started.elapsed() < STILL_THERE
+            && self.menu.is_none()
             && made.is_some_and(|made| made.parent().as_ref() == Some(&here))
         {
             if job.purpose == Purpose::Create {
@@ -338,6 +357,13 @@ impl App {
                 .ok_or("There is nothing to do again"),
         };
         match change {
+            Ok(change) if by_root(&change) && self.tab().location().scheme() != "admin" => {
+                match purpose {
+                    Purpose::Undo => self.history.undo.push(Some(change)),
+                    _ => self.history.redo.push(change),
+                }
+                self.toast("That was done as root, so go to a folder opened as root first".into())
+            }
             Ok(change) => self.start(Request::Revert(change), purpose),
             Err(words) => self.toast(words.to_owned()),
         }
@@ -372,13 +398,13 @@ impl App {
         }
     }
 
-    fn paste(&mut self) -> Task<Message> {
-        let into = self.tab().location().clone();
-        let Some(device) = self.device.clone() else {
+    pub(super) fn paste(&mut self, into: Location) -> Task<Message> {
+        let Some(device) = &self.device else {
             return self.pasted(into, self.copied.clone());
         };
+        let pasted = device.paste();
         // Another program may take its time to tell what it copied.
-        Task::perform(work::run(move || device.paste()), move |copied| {
+        Task::perform(work::run(move || pasted.read()), move |copied| {
             Message::Pasted(into.clone(), copied.flatten())
         })
     }
@@ -396,18 +422,53 @@ impl App {
     }
 
     fn new_folder(&mut self) -> Task<Message> {
-        let folder = &self.tab().folder;
-        let parent = folder.location.clone();
+        let parent = self.tab().location().clone();
         if parent.is_trash() {
             return Task::none();
         }
-        let mut name = "New folder".to_owned();
-        let mut number = 1;
-        while folder.has_name(&name) {
-            number += 1;
-            name = format!("New folder {number}");
-        }
+        let name = self.free_name("New folder");
         self.start(Request::CreateFolder { parent, name }, Purpose::Create)
+    }
+
+    /// `name`, with a number before its extension if there is one like it.
+    pub(super) fn free_name(&self, name: &str) -> String {
+        let folder = &self.tab().folder;
+        let (stem, extension) = split_extension(name);
+        let numbered = (2..).map(|number| format!("{stem} {number}{extension}"));
+        std::iter::once(name.to_owned())
+            .chain(numbered)
+            .find(|name| !folder.has_name(name))
+            .unwrap_or_default()
+    }
+
+    pub(super) fn password_typed(&mut self, id: jobs::Id, password: Secret) {
+        if let Some(job) = self.job(id)
+            && let Some(Question::Password { typed, .. }) = &mut job.question
+        {
+            *typed = password;
+        }
+    }
+
+    pub(super) fn password_shown(&mut self, id: jobs::Id, show: bool) {
+        if let Some(job) = self.job(id)
+            && let Some(Question::Password { shown, .. }) = &mut job.question
+        {
+            *shown = show;
+        }
+    }
+
+    /// Goes on with the password typed, if there is one.
+    pub(super) fn password_done(&mut self, id: jobs::Id) {
+        let Some(job) = self.job(id) else {
+            return;
+        };
+        let given = |question: &mut Question| match question {
+            Question::Password { typed, .. } => !typed.0.is_empty(),
+            _ => false,
+        };
+        if let Some(Question::Password { typed, reply, .. }) = job.question.take_if(given) {
+            reply.send(Some(typed));
+        }
     }
 
     /// Asks for the name of what was just made, once it is listed.
@@ -419,6 +480,9 @@ impl App {
             return Task::none();
         }
         self.name_next = None;
+        if self.menu.is_some() {
+            return Task::none();
+        }
         self.begin_rename()
     }
 
@@ -497,10 +561,22 @@ impl App {
 
     /// What deleting `files` for good means, in words.
     pub(super) fn deletion(files: &[Location]) -> String {
-        match files {
-            [only] => format!("Delete “{}” for good?", only.label()),
-            _ => format!("Delete {} for good?", format::count(files.len(), "item")),
-        }
+        let who = if files.iter().any(|file| file.scheme() == "admin") {
+            " as root"
+        } else {
+            ""
+        };
+        format!("Delete {}{who} for good?", jobs::named(files))
+    }
+}
+
+/// True if taking a change back needs the rights of root.
+fn by_root(change: &Change) -> bool {
+    let is_root = |file: &Location| file.scheme() == "admin";
+    match change {
+        Change::Moved(pairs) => pairs.iter().any(|(a, b)| is_root(a) || is_root(b)),
+        Change::Made(files) => files.iter().any(is_root),
+        Change::Trashed(_) => false,
     }
 }
 

@@ -1,16 +1,20 @@
 //! What lies over the window: questions to answer, and the operations under way.
 
-use fubako_core::Entry;
+use fubako_core::entry::plain;
 use fubako_core::ops::{Choice, Conflict, Remedy, Trouble};
+use fubako_core::{Entry, Location};
 use fubako_ui::icon::Icon;
 use fubako_ui::{Palette, space, widget};
 use iced::widget::{
-    Column, Row, checkbox, column, container, opaque, progress_bar, row, space as gap, svg, text,
+    Column, Row, checkbox, column, container, opaque, progress_bar, row, scrollable, space as gap,
+    svg, text,
 };
-use iced::{Alignment, Background, Border, Element, Length, Padding};
+use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
 
+use super::archives::Secret;
 use super::changes::Confirm;
 use super::jobs::{self, Job, Question};
+use super::prompt::compress;
 use super::{App, Message, format, style};
 
 const WIDTH: f32 = 460.0;
@@ -24,6 +28,8 @@ impl App {
         let palette = self.palette;
         let content = if let Some(confirm) = &self.confirm {
             self.confirmation(confirm)
+        } else if let Some(prompt) = &self.prompt {
+            self.prompt_view(prompt)
         } else {
             let (job, question) = self.question()?;
             match question {
@@ -31,10 +37,22 @@ impl App {
                     conflict, for_all, ..
                 } => self.conflict(job, conflict, *for_all),
                 Question::Trouble { trouble, .. } => trouble_with(job, trouble, palette),
+                Question::Password {
+                    archive,
+                    wrong,
+                    typed,
+                    shown,
+                    ..
+                } => password_for(job.id, archive, *wrong, typed, *shown, palette),
             }
         };
+        // It scrolls in a window that is too small for it.
+        let content = scrollable(container(content).padding(space::XL))
+            .direction(scrollable::Direction::Vertical(
+                scrollable::Scrollbar::new().width(4).scroller_width(4),
+            ))
+            .style(style::scroller(palette));
         let card = container(content)
-            .padding(space::XL)
             .max_width(WIDTH)
             .style(widget::floating(palette));
         let over = container(card)
@@ -70,7 +88,8 @@ impl App {
             widget::secondary_button(no, palette, Message::Dismissed),
             widget::danger_button(yes, palette, Message::Confirmed),
         ];
-        dialog(Icon::Warning, title, words, None, buttons, palette)
+        let icon = (Icon::Warning, palette.warning);
+        dialog(icon, &title, words, None, buttons, palette)
     }
 
     fn conflict<'a>(
@@ -118,7 +137,8 @@ impl App {
         }));
         let title = format!("“{}” is already in “{folder}”", conflict.target.name);
         let more = Some(compared.into());
-        dialog(Icon::Copy, title, words.to_owned(), more, buttons, palette)
+        let icon = (Icon::Copy, palette.warning);
+        dialog(icon, &title, words.to_owned(), more, buttons, palette)
     }
 
     /// One of two files of the same name.
@@ -216,6 +236,7 @@ fn job_card(job: &Job, palette: Palette) -> Element<'_, Message> {
 fn trouble_with<'a>(job: &'a Job, trouble: &Trouble, palette: Palette) -> Element<'a, Message> {
     let id = job.id;
     let name = trouble.file.label();
+    let by_root = trouble.file.scheme() == "admin";
     let button =
         |label, remedy| widget::secondary_button(label, palette, Message::Remedied(id, remedy));
     let mut buttons = vec![
@@ -233,34 +254,87 @@ fn trouble_with<'a>(job: &'a Job, trouble: &Trouble, palette: Palette) -> Elemen
             buttons.push(widget::danger_button(label, palette, message));
         }
         let title = format!("“{name}” cannot go to the trash");
-        let words = "There is no trash where it is. It can only be deleted for good.".to_owned();
-        return dialog(Icon::Trash, title, words, None, buttons, palette);
+        let words = if by_root {
+            "There is no trash for root. It can only be deleted for good."
+        } else {
+            "There is no trash where it is. It can only be deleted for good."
+        };
+        let words = words.to_owned();
+        let icon = (Icon::Trash, palette.warning);
+        return dialog(icon, &title, words, None, buttons, palette);
     }
     let retry = Message::Remedied(id, Remedy::Retry);
     buttons.push(widget::accent_button("Try again", palette, retry));
-    let title = format!("There is a problem with “{name}”");
+    let title = if by_root {
+        format!("There is a problem with “{name}” as root")
+    } else {
+        format!("There is a problem with “{name}”")
+    };
     let words = format!("{}.", trouble.error);
     let doing = text(job.title.clone()).size(12).color(palette.muted);
     let doing = Some(doing.into());
-    dialog(Icon::Warning, title, words, doing, buttons, palette)
+    let icon = (Icon::Warning, palette.warning);
+    dialog(icon, &title, words, doing, buttons, palette)
 }
 
-fn dialog<'a>(
-    icon: Icon,
-    title: String,
+/// Asks for the password of an archive.
+fn password_for<'a>(
+    id: jobs::Id,
+    archive: &Location,
+    wrong: bool,
+    typed: &'a Secret,
+    shown: bool,
+    palette: Palette,
+) -> Element<'a, Message> {
+    let field = compress::password(
+        typed,
+        shown,
+        "Password",
+        palette,
+        move |password| Message::PasswordTyped(id, password),
+        move |shown| Message::PasswordShown(id, shown),
+        Message::PasswordDone(id),
+    );
+    let buttons = vec![
+        widget::secondary_button("Cancel", palette, Message::CancelJob(id)),
+        widget::accent_button("Unlock", palette, Message::PasswordDone(id)),
+    ];
+    let title = format!("“{}” is locked", archive.label());
+    let (words, tone) = if wrong {
+        ("That password is wrong.", palette.warning)
+    } else {
+        ("It opens with a password.", palette.accent)
+    };
+    let icon = (Icon::Lock, tone);
+    dialog(
+        icon,
+        &title,
+        words.to_owned(),
+        Some(field),
+        buttons,
+        palette,
+    )
+}
+
+/// What is in a dialog: an icon in its color, a title, some words, and what follows them.
+pub(super) fn dialog<'a>(
+    (icon, tone): (Icon, Color),
+    title: &str,
     words: String,
     more: Option<Element<'a, Message>>,
     buttons: Vec<Element<'a, Message>>,
     palette: Palette,
 ) -> Element<'a, Message> {
+    let title = plain(title).into_owned();
     let title_color = widget::distinct(palette.text, &title);
     let words_color = widget::distinct(palette.muted, &words);
     let heading = row![
-        style::icon(icon, 22.0, palette.warning),
+        style::icon(icon, 22.0, tone),
         column![
             text(title).size(16).color(title_color),
             text(words).size(13).color(words_color),
         ]
+        .width(Length::Fill)
         .spacing(space::XS),
     ]
     .spacing(space::M);

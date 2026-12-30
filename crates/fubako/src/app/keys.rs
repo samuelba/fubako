@@ -46,6 +46,20 @@ pub enum Command {
     NewFolder,
     Undo,
     Redo,
+    /// Asks for the program to open the selected files in.
+    OpenWith,
+    CopyPath,
+    Duplicate,
+    Compress,
+    ExtractHere,
+    ExtractTo,
+    /// Opens a terminal in the folder.
+    Terminal,
+    AsRoot,
+    Properties,
+    /// Puts files in the trash back where they were.
+    Restore,
+    EmptyTrash,
     Step(Step, bool),
     Escape,
 }
@@ -94,6 +108,7 @@ pub fn command(key: &Key, physical: Physical, modifiers: Modifiers) -> Option<Co
             'i' => Command::InvertSelection,
             't' => Command::ReopenTab,
             'n' => Command::NewFolder,
+            'c' => Command::CopyPath,
             'z' => Command::Redo,
             '+' | '=' | '*' => Command::Zoom(1),
             _ => return None,
@@ -117,6 +132,7 @@ fn plain(key: Named, shift: bool) -> Option<Command> {
         Named::Delete if shift => Command::Delete,
         Named::Delete => Command::Trash,
         Named::F2 => Command::Rename,
+        Named::F4 => Command::Terminal,
         Named::F5 => Command::Reload,
         Named::F9 => Command::ToggleSidebar,
         Named::F11 => Command::Fullscreen,
@@ -155,6 +171,7 @@ fn with_alt(key: Named) -> Option<Command> {
         Named::ArrowUp => Command::Up,
         Named::ArrowDown => Command::Open,
         Named::Home => Command::Home,
+        Named::Enter => Command::Properties,
         _ => return None,
     })
 }

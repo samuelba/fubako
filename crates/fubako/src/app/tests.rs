@@ -273,7 +273,7 @@ async fn more_files_than_anyone_wants_open_are_not_opened() {
     let mut app = app();
     let folder = at("/many");
     let _ = app.go(folder.clone(), Way::To);
-    let entries = (0..=super::MOST_OPENED)
+    let entries = (0..=super::opening::MOST_OPENED)
         .map(|index| super::folder::tests::entry(&folder, &format!("{index}/")))
         .collect();
     app.tab_mut().fill(entries);
@@ -308,4 +308,21 @@ async fn matches_follow_a_new_order() {
         press(&mut app, Key::Named(Named::ArrowDown), None);
         assert!(selected(&app)[0].contains('t'), "{:?}", selected(&app));
     }
+}
+
+#[tokio::test]
+async fn layers_keep_their_places_when_others_come_and_go() {
+    // A text field in one that moves would lose the keyboard.
+    let layers = |app: &App| {
+        let window = app.view();
+        let tree = iced::advanced::widget::Tree::new(&window);
+        tree.children[0].children.len()
+    };
+    let mut app = app();
+    let bare = layers(&app);
+    assert!(bare > 1);
+    let _ = app.toast("something".to_owned());
+    app.tab_mut().folder.select_all();
+    let _ = app.command(Command::Compress);
+    assert_eq!(layers(&app), bare);
 }

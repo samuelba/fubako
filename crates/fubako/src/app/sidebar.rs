@@ -104,13 +104,21 @@ pub struct Drop<Message> {
     pub on_over: fn((usize, usize), Option<Location>) -> Message,
 }
 
+/// What the rows do.
+pub struct Does<Message> {
+    pub go: fn(Location) -> Message,
+    pub open_tab: fn(Location) -> Message,
+    pub menu: fn(Location) -> Message,
+    /// Where in the window the menu asked for before this is to be.
+    pub menu_at: fn(iced::Point) -> Message,
+}
+
 pub fn view<'a, Message: Clone + 'a>(
     sections: &[Section],
     current: &Location,
     palette: Palette,
     drop: &Drop<Message>,
-    go: impl Fn(Location) -> Message,
-    open_tab: impl Fn(Location) -> Message,
+    does: &Does<Message>,
 ) -> Element<'a, Message> {
     let active = active(sections, current);
     let mut list = Column::new().spacing(1).padding([space::S, space::S]);
@@ -151,23 +159,25 @@ pub fn view<'a, Message: Clone + 'a>(
                 .width(Length::Fill)
                 .padding([6.0, space::S])
                 .style(widget::ghost(palette, fill))
-                .on_press(go(item.location.clone()));
-            let entry = mouse_area(entry).on_middle_press(open_tab(item.location.clone()));
+                .on_press((does.go)(item.location.clone()));
+            let entry = mouse_area(entry)
+                .on_middle_press((does.open_tab)(item.location.clone()))
+                .on_right_press((does.menu)(item.location.clone()));
             let (on_over, location) = (drop.on_over, item.location.clone());
             list = list.push(drops::zone(entry, drop.dragging, move |over| {
                 on_over((number, index), over.then(|| location.clone()))
             }));
         }
     }
-    container(
+    let list = container(
         scrollable(list)
             .style(style::scroller(palette))
             .height(Length::Fill),
     )
     .width(WIDTH)
     .height(Length::Fill)
-    .style(style::side(palette))
-    .into()
+    .style(style::side(palette));
+    drops::menus(list, does.menu_at)
 }
 
 #[cfg(test)]

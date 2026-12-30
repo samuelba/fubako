@@ -1,5 +1,6 @@
 //! One file or folder as the views show it.
 
+use std::borrow::Cow;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -82,6 +83,20 @@ impl Entry {
     }
 }
 
+/// `text` to be shown, without the characters that would hide or turn around parts of it: a name
+/// can hold any, and is not to look like another one, or like more than a name.
+pub fn plain(text: &str) -> Cow<'_, str> {
+    let misleads = |c: char| {
+        c.is_control()
+            || matches!(c, '\u{2028}' | '\u{2029}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+    };
+    if text.contains(misleads) {
+        text.replace(misleads, "\u{fffd}").into()
+    } else {
+        text.into()
+    }
+}
+
 /// What files of this MIME type are, as `PNG image`.
 pub fn describe(content_type: &str) -> String {
     // The MIME database has no words for these.
@@ -122,6 +137,15 @@ pub fn split_extension(name: &str) -> (&str, &str) {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn names_cannot_pretend_to_be_others() {
+        assert_eq!(plain("photo\u{202e}gpj.sh"), "photo\u{fffd}gpj.sh");
+        assert_eq!(plain("a\nb\u{2066}\u{7f}"), "a\u{fffd}b\u{fffd}\u{fffd}");
+        for name in ["文箱 été.txt", "שלום.txt", "👩\u{200d}💻"] {
+            assert!(matches!(plain(name), Cow::Borrowed(same) if same == name));
+        }
+    }
 
     pub fn entry(name: &str, kind: Kind) -> Entry {
         Entry {

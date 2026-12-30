@@ -766,3 +766,80 @@ fn deep_folders_are_copied() {
     assert_eq!(done.unwrap().select.len(), 1);
     assert!(folder.path().join("to").join(deep).exists());
 }
+
+/// Runs in a container with GVfs and a polkit that allows all, see `scripts/test-root.sh`: `/srv/t`
+/// belongs to root and has a file `theirs` and a folder `other`, both of another user.
+#[test]
+#[ignore = "changes files as root"]
+fn root_keeps_what_is_its_own() {
+    use crate::details;
+    use std::os::unix::fs::MetadataExt as _;
+
+    let here = Path::new("/srv/t");
+    let root = crate::mount::as_root(&Location::local(here)).unwrap();
+    crate::mount::mount(&root, &gio::Cancellable::new()).unwrap();
+    let folder = tree(&["tool", "theirs", "tree/in/a", "gone/b"]);
+    let at = |name: &str| folder.path().join(name);
+    let state = |path: &Path| {
+        let status = path.symlink_metadata().unwrap();
+        (status.uid(), status.mode() & 0o7777)
+    };
+    std::fs::set_permissions(at("tool"), std::fs::Permissions::from_mode(0o6777)).unwrap();
+    std::fs::set_permissions(at("tree/in"), std::fs::Permissions::from_mode(0o777)).unwrap();
+    symlink("tool", at("link")).unwrap();
+    let local = |names: &[&str]| -> Vec<Location> {
+        names.iter().map(|name| Location::local(at(name))).collect()
+    };
+
+    smoothly(Request::Copy {
+        files: local(&["tool", "link", "tree"]),
+        into: root.clone(),
+    });
+    assert_eq!(state(&here.join("tool")), (0, 0o775));
+    assert_eq!(std::fs::read(here.join("tool")).unwrap(), b"tool");
+    assert_eq!(state(&here.join("tree/in")), (0, 0o775));
+    assert_eq!(state(&here.join("tree/in/a")).0, 0);
+    assert_eq!(
+        std::fs::read_link(here.join("link")).unwrap(),
+        Path::new("tool")
+    );
+
+    let before = state(&here.join("theirs"));
+    let mut script = answering([answer(Choice::Replace)]);
+    let request = Request::Copy {
+        files: local(&["theirs"]),
+        into: root.clone(),
+    };
+    let _ = carry_out(request, &mut script);
+    assert_eq!(state(&here.join("theirs")), before);
+    let written = root.join("theirs").file();
+    let written = written.load_contents(gio::Cancellable::NONE).unwrap();
+    assert_eq!(&*written.0, b"theirs");
+
+    smoothly(Request::Move {
+        files: local(&["gone"]),
+        into: root.clone(),
+    });
+    assert!(!at("gone").exists());
+    assert_eq!(state(&here.join("gone/b")).0, 0);
+
+    let tool = root.join("tool");
+    let identity = details::details(&tool).unwrap().identity;
+    details::change_mode(&tool, identity, 0, 0o007).unwrap();
+    assert_eq!(state(&here.join("tool")), (0, 0o770));
+    let other = details::change_mode(&tool, Some((1, 1)), 0o777, 0o777);
+    assert_eq!(other, Err(details::replaced()));
+
+    smoothly(Request::Delete(vec![root.join("tree")]));
+    assert!(!here.join("tree").exists());
+    let mut script = Script::default();
+    let refused = vec![root.join("other"), root.join("other/x")];
+    let done = carry_out(Request::Delete(refused), &mut script);
+    assert_eq!(
+        (done.skipped, script.asked.len()),
+        (2, 2),
+        "{script:?}",
+        script = script.asked
+    );
+    assert!(here.join("other/x").exists());
+}

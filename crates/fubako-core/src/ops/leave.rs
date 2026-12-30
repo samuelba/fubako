@@ -9,7 +9,7 @@ use std::path::Path;
 use gio::prelude::*;
 use rustix::fs::{Mode, OFlags};
 
-use super::{Remedy, Stop, Work};
+use super::{Remedy, Stop, Work, root};
 use crate::{Error, Location, list};
 
 /// A file or folder that was copied.
@@ -80,7 +80,7 @@ impl Work<'_> {
     fn leave_file(&mut self, source: &Location, stamp: &Stamp) -> Result<(), Stop> {
         loop {
             let removed = match self.stamp(source) {
-                Ok(now) if now == *stamp => remove(source),
+                Ok(now) if now == *stamp => self.remove(source),
                 Ok(_) => {
                     let words = "It changed while it was moved, so it stays here too";
                     Err(Error::Other(words.to_owned()))
@@ -98,12 +98,15 @@ impl Work<'_> {
             }
         }
     }
-}
 
-fn remove(file: &Location) -> crate::Result<()> {
-    match file {
-        Location::Local(path) => Ok(std::fs::remove_file(path)?),
-        Location::Remote(_) => Ok(file.file().delete(gio::Cancellable::NONE)?),
+    fn remove(&self, file: &Location) -> crate::Result<()> {
+        if let Location::Local(path) = file {
+            return Ok(std::fs::remove_file(path)?);
+        }
+        if let Some(folder) = file.parent() {
+            root::guard_inside(&folder, self.cancellable)?;
+        }
+        Ok(file.file().delete(gio::Cancellable::NONE)?)
     }
 }
 

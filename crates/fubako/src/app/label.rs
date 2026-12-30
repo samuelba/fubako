@@ -3,6 +3,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
+use fubako_core::entry::plain;
 use fubako_ui::widget::distinct;
 use iced::advanced::text::{
     Alignment, LineHeight, Paragraph as _, Renderer as _, Shaping, Text, Wrapping,
@@ -68,6 +69,7 @@ impl Labels {
         color: Color,
         clip: Rectangle,
     ) -> (f32, bool) {
+        let text = &*plain(text);
         let font = renderer.default_font();
         let (frame, kept) = &mut *self.kept.borrow_mut();
         let key = Key {

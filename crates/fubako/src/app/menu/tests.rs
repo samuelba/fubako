@@ -1,0 +1,279 @@
+use fubako_core::Location;
+use fubako_ui::icon::Icon;
+use iced::Point;
+use iced::keyboard::Key;
+use iced::keyboard::key::Named;
+
+use super::contents::{self, Facts, Root};
+use super::{Does, Entry, Event, Item, Level, Menu, Then};
+use crate::app::Message;
+use crate::app::folder::tests::entry;
+use crate::app::keys::Command;
+use crate::storage::settings::{Action, For};
+use crate::storage::views::View;
+
+fn item(label: &str, does: Does) -> Item {
+    Item::Entry(Entry {
+        icon: Some(Icon::File),
+        label: label.to_owned(),
+        keys: "",
+        does,
+    })
+}
+
+fn sends(label: &str, command: Command) -> Item {
+    item(label, Does::Send(Box::new(Message::Command(command))))
+}
+
+/// Open, a line, “Paste” that is not possible, “More” with two entries, and “Copy”.
+fn menu() -> Menu {
+    let more = vec![sends("Undo", Command::Undo), sends("Redo", Command::Redo)];
+    let items = vec![
+        sends("Open", Command::Open),
+        Item::Line,
+        item("Paste", Does::Nothing),
+        item("More", Does::Open(more)),
+        sends("Copy", Command::Copy),
+    ];
+    Menu::new(Point::ORIGIN, items)
+}
+
+fn press(menu: &mut Menu, named: Named) -> Then {
+    menu.key(&Key::Named(named))
+}
+
+fn done(then: &Then) -> Option<Command> {
+    match then {
+        Then::Do(Message::Command(command)) => Some(*command),
+        _ => None,
+    }
+}
+
+#[test]
+fn keys_pass_over_what_is_not_possible() {
+    let mut menu = menu();
+    let mut marks = Vec::new();
+    for _ in 0..4 {
+        press(&mut menu, Named::ArrowDown);
+        marks.push(menu.marked.unwrap());
+    }
+    assert_eq!(marks, [0, 3, 4, 0]);
+    press(&mut menu, Named::ArrowUp);
+    assert_eq!(menu.marked, Some(4));
+    press(&mut menu, Named::Home);
+    assert_eq!(menu.marked, Some(0));
+    assert_eq!(done(&press(&mut menu, Named::Enter)), Some(Command::Open));
+}
+
+#[test]
+fn keys_go_into_a_submenu_and_back() {
+    let mut menu = menu();
+    press(&mut menu, Named::ArrowUp);
+    press(&mut menu, Named::ArrowUp);
+    press(&mut menu, Named::ArrowRight);
+    assert_eq!((menu.open, menu.inner), (Some(3), Some(0)));
+    press(&mut menu, Named::ArrowDown);
+    assert_eq!(menu.inner, Some(1));
+    press(&mut menu, Named::ArrowLeft);
+    assert_eq!((menu.open, menu.inner, menu.marked), (None, None, Some(3)));
+    press(&mut menu, Named::Enter);
+    assert_eq!(done(&press(&mut menu, Named::Enter)), Some(Command::Undo));
+    assert!(matches!(press(&mut menu, Named::Escape), Then::Stay));
+    assert!(matches!(press(&mut menu, Named::Escape), Then::Close));
+}
+
+#[test]
+fn letters_find_entries() {
+    let mut menu = menu();
+    assert_eq!(
+        done(&menu.key(&Key::Character("C".into()))),
+        Some(Command::Copy)
+    );
+    assert!(matches!(menu.key(&Key::Character("p".into())), Then::Stay));
+    assert_eq!(menu.marked, Some(4), "pasting is not possible");
+    let _ = menu.key(&Key::Character("m".into()));
+    assert_eq!(
+        done(&menu.key(&Key::Character("r".into()))),
+        Some(Command::Redo)
+    );
+}
+
+#[test]
+fn a_submenu_stays_while_the_pointer_crosses_to_it() {
+    let mut menu = menu();
+    let _ = menu.update(Event::Over(Level::Menu, 3));
+    assert_eq!(menu.open, Some(3));
+    let Then::Wait(first) = menu.update(Event::Over(Level::Menu, 4)) else {
+        panic!("it closed at once");
+    };
+    let _ = menu.update(Event::Over(Level::Submenu, 1));
+    let _ = menu.update(Event::Stayed(first));
+    assert_eq!((menu.open, menu.marked), (Some(3), Some(3)));
+    let Then::Wait(second) = menu.update(Event::Over(Level::Menu, 4)) else {
+        panic!("it closed at once");
+    };
+    let _ = menu.update(Event::Stayed(second));
+    assert_eq!((menu.open, menu.marked), (None, Some(4)));
+    let chosen = menu.update(Event::Pressed(Level::Menu, 4));
+    assert_eq!(done(&chosen), Some(Command::Copy));
+}
+
+#[test]
+fn a_click_is_for_the_entry_under_the_pointer() {
+    let mut menu = menu();
+    let _ = menu.update(Event::Over(Level::Menu, 4));
+    let _ = press(&mut menu, Named::ArrowUp);
+    let _ = press(&mut menu, Named::ArrowRight);
+    assert_eq!((menu.open, menu.inner), (Some(3), Some(0)));
+    let chosen = menu.update(Event::Pressed(Level::Menu, 4));
+    assert_eq!(done(&chosen), Some(Command::Copy));
+}
+
+fn facts<'a>(here: &'a Location, actions: &'a [Action]) -> Facts<'a> {
+    Facts {
+        here,
+        can_paste: true,
+        root: Root::Possible,
+        actions,
+        view: View::default(),
+        show_hidden: false,
+        bookmarked: false,
+    }
+}
+
+/// The labels of what is possible.
+fn labels(items: &[Item]) -> Vec<&str> {
+    let possible = items.iter().filter(|item| item.is_possible());
+    possible
+        .filter_map(|item| Some(item.entry()?.label.as_str()))
+        .collect()
+}
+
+#[test]
+fn entries_fit_what_was_clicked() {
+    let here = Location::local("/srv");
+    let facts = facts(&here, &[]);
+    let (folder, file, archive) = (
+        entry(&here, "photos/"),
+        entry(&here, "a.txt"),
+        entry(&here, "b.tar.gz"),
+    );
+    let of = |files: &[&fubako_core::Entry], label: &str| {
+        let items = contents::for_files(files, &facts);
+        labels(&items).contains(&label)
+    };
+    for label in [
+        "Open in New Tab",
+        "Open in Terminal",
+        "Open as Root",
+        "Add Bookmark",
+    ] {
+        assert!(of(&[&folder], label), "{label}");
+        assert!(!of(&[&file], label), "{label}");
+    }
+    assert!(of(&[&archive], "Extract Here") && !of(&[&file], "Extract Here"));
+    assert!(!of(&[&archive, &file], "Extract Here"));
+    assert!(of(&[&file, &folder], "Compress…"));
+    assert!(of(&[&file], "Rename…") && !of(&[&file, &folder], "Rename…"));
+}
+
+#[test]
+fn the_trash_offers_only_what_works_there() {
+    let here = Location::from_uri("trash:///").unwrap();
+    let mut file = entry(&here, "a.txt");
+    let facts = facts(&here, &[]);
+    let items = contents::for_files(&[&file], &facts);
+    assert!(
+        !labels(&items).contains(&"Restore"),
+        "nobody knows where to"
+    );
+    file.trashed = Some(fubako_core::entry::Trashed {
+        from: "/srv/a.txt".into(),
+        at: None,
+    });
+    let items = contents::for_files(&[&file], &facts);
+    assert_eq!(
+        labels(&items),
+        ["Restore", "Cut", "Copy", "Delete…", "Properties"]
+    );
+    let folder = contents::for_folder(&facts, false);
+    let folder = labels(&folder);
+    assert!(folder.contains(&"Empty Trash…") && !folder.contains(&"New Folder"));
+}
+
+#[test]
+fn own_actions_show_where_they_fit() {
+    let here = Location::local("/srv");
+    let action = |name: &str, shown_for, endings: &[&str]| Action {
+        name: name.to_owned(),
+        command: "true {files}".to_owned(),
+        shown_for,
+        endings: endings.iter().map(|it| (*it).to_owned()).collect(),
+    };
+    let actions = [
+        action("Resize", For::Files, &["PNG"]),
+        action("Index", For::Folders, &[]),
+        action("Sync", For::Background, &[]),
+        action("Any", For::Everything, &[]),
+    ];
+    let facts = facts(&here, &actions);
+    let shown = |items: Vec<Item>| -> Vec<String> {
+        let own = ["Resize", "Index", "Sync", "Any"];
+        let labels = labels(&items).into_iter();
+        labels
+            .filter(|label| own.contains(label))
+            .map(str::to_owned)
+            .collect()
+    };
+    let (picture, text, folder) = (
+        entry(&here, "a.png"),
+        entry(&here, "a.txt"),
+        entry(&here, "b/"),
+    );
+    assert_eq!(
+        shown(contents::for_files(&[&picture], &facts)),
+        ["Resize", "Any"]
+    );
+    assert_eq!(
+        shown(contents::for_files(&[&picture, &text], &facts)),
+        ["Any"]
+    );
+    assert_eq!(
+        shown(contents::for_files(&[&folder], &facts)),
+        ["Index", "Any"]
+    );
+    assert_eq!(shown(contents::for_folder(&facts, false)), ["Sync"]);
+}
+
+#[test]
+fn programs_arrive_while_the_menu_is_open() {
+    let here = Location::local("/srv");
+    let file = entry(&here, "a.txt");
+    let items = contents::for_files(&[&file], &facts(&here, &[]));
+    let mut menu = Menu::new(Point::ORIGIN, items);
+    let editor = fubako_core::apps::App {
+        id: "editor.desktop".to_owned(),
+        name: "Editor".to_owned(),
+        icon: None,
+    };
+    let programs = contents::programs(&[editor], &[file.location]);
+    menu.fill(contents::OPEN_WITH, programs);
+    let _ = menu.key(&Key::Character("o".into()));
+    let _ = menu.key(&Key::Character("o".into()));
+    let _ = press(&mut menu, Named::ArrowRight);
+    let Then::Do(Message::OpenIn(id, _, files)) = press(&mut menu, Named::Enter) else {
+        panic!("{menu:?}");
+    };
+    assert_eq!((id.as_str(), files.len()), ("editor.desktop", 1));
+}
+
+#[test]
+fn a_pointer_that_lies_there_does_not_mark_anything() {
+    let mut menu = menu();
+    menu.start();
+    let _ = menu.update(Event::Over(Level::Menu, 3));
+    assert_eq!(menu.marked, Some(0));
+    menu.by_key = None;
+    let _ = menu.update(Event::Over(Level::Menu, 3));
+    assert_eq!(menu.marked, Some(3));
+}

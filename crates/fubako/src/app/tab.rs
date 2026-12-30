@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use fubako_core::watch::Watch;
-use fubako_core::{Entry, Error, Location, list};
+use fubako_core::{Entry, Error, Location, list, mount};
 use gio::prelude::CancellableExt as _;
 use iced::Task;
 
@@ -199,7 +199,7 @@ impl Tab {
         let slow = Task::perform(tokio::time::sleep(PATIENCE), move |()| {
             (generation, Event::Slow)
         });
-        Task::batch([self.load(), changes, slow])
+        Task::batch([self.load(true), changes, slow])
     }
 
     fn stop(&mut self) {
@@ -211,7 +211,8 @@ impl Tab {
         }
     }
 
-    fn load(&mut self) -> Task<Numbered> {
+    /// Lists the folder. One that is not mounted is only mounted if it `may_ask` for a password.
+    fn load(&mut self, may_ask: bool) -> Task<Numbered> {
         let cancellable = gio::Cancellable::new();
         self.load = Some(Load {
             cancellable: cancellable.clone(),
@@ -220,7 +221,13 @@ impl Tab {
         });
         let generation = self.generation;
         let (listed, asked) = (self.location().clone(), self.location().clone());
-        let listing = work::run(move || list::list(&listed, &cancellable));
+        let listing = work::run(move || {
+            if may_ask {
+                list_mounted(&listed, &cancellable)
+            } else {
+                list::list(&listed, &cancellable)
+            }
+        });
         let free = work::run(move || list::free_space(&asked));
         Task::batch([
             Task::perform(listing, move |listed| {
@@ -232,13 +239,22 @@ impl Tab {
         ])
     }
 
-    /// Lists the folder again, once a listing under way is done.
+    /// Lists the folder again because the user wants it, once a listing under way is done.
     pub fn reload(&mut self) -> Task<Numbered> {
+        self.load_again(true)
+    }
+
+    /// Lists the folder again as something in it may have changed.
+    pub fn refresh(&mut self) -> Task<Numbered> {
+        self.load_again(false)
+    }
+
+    fn load_again(&mut self, may_ask: bool) -> Task<Numbered> {
         if let Some(load) = &mut self.load {
             load.stale = true;
             return Task::none();
         }
-        self.load()
+        self.load(may_ask)
     }
 
     /// Takes in what happened to the folder. An error means the tab has to go elsewhere.
@@ -261,7 +277,7 @@ impl Tab {
             Event::Changed => {}
             Event::Reload => {
                 self.reload_due = false;
-                return Ok(self.reload());
+                return Ok(self.refresh());
             }
         }
         Ok(Task::none())
@@ -285,7 +301,7 @@ impl Tab {
             Err(error) => self.folder.fail(error),
         }
         if load.is_some_and(|load| load.stale) {
-            return Ok(self.load());
+            return Ok(self.load(false));
         }
         Ok(Task::none())
     }
@@ -305,6 +321,18 @@ impl Tab {
 /// The tab's folder was removed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Gone;
+
+/// Lists a folder. One that is opened as root has to be mounted first, for which the desktop asks
+/// for the password.
+fn list_mounted(folder: &Location, cancellable: &gio::Cancellable) -> Result<Vec<Entry>, Error> {
+    match list::list(folder, cancellable) {
+        Err(Error::NotMounted) if folder.scheme() == "admin" => {
+            mount::mount(folder, cancellable)?;
+            list::list(folder, cancellable)
+        }
+        listed => listed,
+    }
+}
 
 /// The folder in `parent` that `below` is in, when it is.
 fn child_towards(parent: &Location, below: &Location) -> Option<Location> {

@@ -1,6 +1,7 @@
 //! How the window is laid out.
 
-use fubako_core::{Entry, Error, Kind};
+use fubako_core::entry::plain;
+use fubako_core::{Entry, Error, Kind, Location, mount};
 use fubako_ui::art::Art;
 use fubako_ui::icon::Icon;
 use fubako_ui::{radius, space, widget};
@@ -42,8 +43,12 @@ impl App {
                     self.tab().location(),
                     self.palette,
                     &drop,
-                    Message::Go,
-                    Message::OpenTab,
+                    &sidebar::Does {
+                        go: Message::Go,
+                        open_tab: Message::OpenTab,
+                        menu: Message::PlaceMenu,
+                        menu_at: Message::PlaceMenuAt,
+                    },
                 );
                 row![side, folder].into()
             } else {
@@ -53,24 +58,23 @@ impl App {
         let window = column![self.toolbar(), self.line(), body];
         let at = self.drag.as_ref().map(|drag| drag.at);
         let window = drops::pointed(window, at);
-        let mut layers = stack![window];
-        if let Some(offers) = self.path_offers() {
-            layers = layers.push(offers);
-        }
-        if let Some(jobs) = self.jobs_panel() {
-            layers = layers.push(jobs);
-        }
-        if let Some(toast) = &self.toast {
-            layers = layers.push(self.pill_at_bottom(toast.text.clone(), toast.action));
-        }
-        if let Some(dialog) = self.dialog() {
-            layers = layers.push(dialog);
-        }
-        container(layers)
+        let toast = self.toast.as_ref();
+        let menu = self.menu.as_ref();
+        let layers = [
+            self.path_offers(),
+            self.jobs_panel(),
+            toast.map(|toast| self.pill_at_bottom(&toast.text, toast.action)),
+            menu.map(|menu| responsive(move |size| menu.view(size, self.palette)).into()),
+            self.dialog(),
+        ];
+        // Each has its place also when it is not there: with another place, a layer above it
+        // would lose its state, and a text field in it the keyboard.
+        let layers = layers.map(|layer| layer.unwrap_or_else(|| gap().width(Length::Fill).into()));
+        let window = container(stack![window].extend(layers))
             .width(Length::Fill)
             .height(Length::Fill)
-            .style(style::background(self.palette))
-            .into()
+            .style(style::background(self.palette));
+        drops::pasting(window, self.device.as_ref())
     }
 
     /// A line between two parts of the window.
@@ -233,12 +237,39 @@ impl App {
         if self.tabs.len() > 1 {
             area = area.push(self.tab_strip()).push(self.line());
         }
+        if let Some(user) = mount::as_user(tab.location()) {
+            area = area.push(self.root_banner(user)).push(self.line());
+        }
         if list && !tab.folder.is_empty() {
             area = area.push(self.list_header(tab)).push(self.line());
         }
         area.push(self.files(tab))
             .push(self.line())
             .push(self.status_bar(tab))
+            .into()
+    }
+
+    /// A warning that everything can be changed here, with a way out of it to `user`.
+    fn root_banner(&self, user: Location) -> Element<'_, Message> {
+        let palette = self.palette;
+        let words = "You are here as root. A mistake can damage the system.";
+        let leave = button(text("Leave").size(13).color(palette.text))
+            .padding([2.0, space::S])
+            .style(widget::ghost(palette, Some(palette.surface[2])))
+            .on_press(Message::Go(user));
+        let content = row![
+            style::icon(Icon::Shield, 16.0, palette.warning),
+            text(words).size(13).color(palette.text).width(Length::Fill),
+            leave,
+        ]
+        .spacing(space::S)
+        .align_y(Alignment::Center);
+        container(content)
+            .padding([space::XS + 2.0, space::M])
+            .style(move |_| container::Style {
+                background: Some(Background::Color(palette.warning.scale_alpha(0.16))),
+                ..container::Style::default()
+            })
             .into()
     }
 
@@ -276,7 +307,7 @@ impl App {
                 1 => "1 match".to_owned(),
                 _ => format!("{} of {found}", typed.at + 1),
             };
-            layers = layers.push(self.pill_at_bottom(format!("{}   {count}", typed.text), None));
+            layers = layers.push(self.pill_at_bottom(&format!("{}   {count}", typed.text), None));
         }
         layers.into()
     }
@@ -486,10 +517,11 @@ impl App {
     /// A short note over the lower end of the files.
     fn pill_at_bottom(
         &self,
-        words: String,
+        words: &str,
         action: Option<(&'static str, Command)>,
     ) -> Element<'_, Message> {
         let palette = self.palette;
+        let words = plain(words).into_owned();
         let color = widget::distinct(palette.text, &words);
         let mut content = row![text(words).size(13).color(color)].align_y(Alignment::Center);
         if let Some((label, command)) = action {

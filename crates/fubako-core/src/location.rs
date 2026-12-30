@@ -116,6 +116,8 @@ impl Location {
     pub fn reachable_path(&self) -> Option<PathBuf> {
         match self {
             Self::Local(path) => Some(path.clone()),
+            // A program of the user is not to change files with the rights of root unnoticed.
+            Self::Remote(_) if self.scheme() == "admin" => None,
             Self::Remote(_) => self.file().path(),
         }
     }
@@ -185,7 +187,7 @@ impl Location {
     /// A short name for tabs and titles.
     pub fn label(&self) -> String {
         if let Some(name) = self.file_name() {
-            return name.to_string_lossy().into_owned();
+            return crate::entry::plain(&name.to_string_lossy()).into_owned();
         }
         match self {
             Self::Local(_) => "/".to_owned(),

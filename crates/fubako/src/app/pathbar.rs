@@ -2,6 +2,7 @@
 //! while it is typed.
 
 use fubako_core::complete::Typed;
+use fubako_core::entry::plain;
 use fubako_core::places::Place;
 use fubako_core::{Entry, Error, Location, list};
 use fubako_ui::icon::Icon;
@@ -260,6 +261,7 @@ pub fn crumbs(trail: &Location, current: &Location, home: &Location) -> Vec<Crum
                     Some(Place::Trash) => Some((Icon::Trash, "Trash")),
                     Some(Place::Recent) => Some((Icon::Recent, "Recent")),
                     Some(Place::Computer) => Some((Icon::Computer, "")),
+                    _ if index == 0 && location.scheme() == "admin" => Some((Icon::Shield, "Root")),
                     _ if index == 0 => Some((Icon::Server, "")),
                     _ => None,
                 }
@@ -441,7 +443,7 @@ pub fn offers<'a, Message: Clone + 'a>(
                 };
                 let label = row![
                     style::icon(icon, 14.0, palette.muted),
-                    text(offer.name.clone())
+                    text(plain(&offer.name).into_owned())
                         .size(13)
                         .wrapping(text::Wrapping::None),
                 ]

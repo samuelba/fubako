@@ -119,7 +119,8 @@ impl App {
                 drag.dropped = Some(action);
                 return Task::perform(tokio::time::sleep(SETTLE), |()| Message::DropSettled);
             }
-            Event::Clipboard { .. } => {
+            Event::Clipboard { files } => {
+                self.can_paste = files;
                 if let Some(device) = &self.device {
                     self.cut = device.cut_files().into_iter().collect();
                 }

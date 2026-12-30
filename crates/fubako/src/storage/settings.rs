@@ -2,8 +2,11 @@
 
 use std::path::Path;
 
+use fubako_archive::{Codec, New};
+use fubako_core::Entry;
 use serde::{Deserialize, Serialize};
 
+use crate::desktop::terminal::Terminal;
 use crate::storage::views::View;
 use crate::storage::{paths, store};
 
@@ -20,6 +23,11 @@ pub struct Settings {
     pub show_hidden: bool,
     pub sidebar: bool,
     pub typing: Typing,
+    pub terminal: Terminal,
+    /// The kind of archive made last.
+    pub packing: Packing,
+    /// The user's own entries in the context menu.
+    pub actions: Vec<Action>,
 }
 
 impl Default for Settings {
@@ -31,7 +39,96 @@ impl Default for Settings {
             show_hidden: false,
             sidebar: true,
             typing: Typing::default(),
+            terminal: Terminal::default(),
+            packing: Packing::default(),
+            actions: Vec::new(),
         }
+    }
+}
+
+/// The kinds of archives there are to choose from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Packing {
+    #[default]
+    Zip,
+    Seven,
+    TarGz,
+    TarXz,
+    TarZst,
+}
+
+impl Packing {
+    pub const ALL: [Self; 5] = [
+        Self::Zip,
+        Self::Seven,
+        Self::TarGz,
+        Self::TarXz,
+        Self::TarZst,
+    ];
+
+    pub fn kind(self) -> New {
+        match self {
+            Self::Zip => New::Zip,
+            Self::Seven => New::Seven,
+            Self::TarGz => New::Tar(Some(Codec::Gzip)),
+            Self::TarXz => New::Tar(Some(Codec::Xz)),
+            Self::TarZst => New::Tar(Some(Codec::Zstd)),
+        }
+    }
+
+    pub fn extension(self) -> &'static str {
+        fubako_archive::extension(self.kind())
+    }
+
+    pub fn can_be_locked(self) -> bool {
+        matches!(self, Self::Zip | Self::Seven)
+    }
+}
+
+/// An entry of the context menu that starts a program.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Action {
+    pub name: String,
+    /// A command line, with `{files}` for all files, `{file}` for the first and `{dir}` for the
+    /// folder. No shell reads it.
+    pub command: String,
+    #[serde(default)]
+    pub shown_for: For,
+    /// If there are any, files must end with one of them, as `png`.
+    #[serde(default)]
+    pub endings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum For {
+    /// Files and folders.
+    #[default]
+    Everything,
+    Files,
+    Folders,
+    /// The folder shown, by its background.
+    Background,
+}
+
+impl Action {
+    /// Whether it is meant for all of `files`.
+    pub fn fits(&self, files: &[&Entry]) -> bool {
+        let kind = |file: &Entry| match self.shown_for {
+            For::Everything => true,
+            For::Files => !file.is_folder(),
+            For::Folders => file.is_folder(),
+            For::Background => false,
+        };
+        let ends = |file: &Entry| {
+            let extension = file.extension();
+            let is = |ending: &String| {
+                extension
+                    .as_deref()
+                    .is_some_and(|own| own.eq_ignore_ascii_case(ending.trim_start_matches('.')))
+            };
+            self.endings.is_empty() || self.endings.iter().any(is)
+        };
+        files.iter().all(|file| kind(file) && ends(file))
     }
 }
 
@@ -103,6 +200,13 @@ mod tests {
         let settings = Settings {
             appearance: Appearance::Light,
             typing: Typing::Filter,
+            packing: Packing::TarZst,
+            actions: vec![Action {
+                name: "Resize".to_owned(),
+                command: "mogrify -resize 50% {files}".to_owned(),
+                shown_for: For::Files,
+                endings: vec!["png".to_owned()],
+            }],
             ..Settings::default()
         };
         let text = ron::ser::to_string(&settings).unwrap();

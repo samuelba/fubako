@@ -9,7 +9,7 @@ use gio::prelude::*;
 use rustix::fs::{AtFlags, Dir, Mode, OFlags, StatxFlags, openat, statx, unlinkat};
 use rustix::io::Errno;
 
-use super::{Stop, Work};
+use super::{Stop, Work, root};
 use crate::{Error, Location, list};
 
 /// A folder open for removing what is in it. Everything below goes through such folders, so a
@@ -30,7 +30,15 @@ impl Work<'_> {
     /// Removes `file` and all that is in it. False if something had to stay.
     pub(super) fn delete(&mut self, file: &Location) -> Result<bool, Stop> {
         let Location::Local(path) = file else {
-            return self.delete_remote(file);
+            let (cancellable, folder) = (self.cancellable, file.parent());
+            let guarded = self.attempt(file, |_| match &folder {
+                Some(folder) => root::guard(folder, cancellable),
+                None => Ok(()),
+            })?;
+            return match guarded {
+                Some(()) => self.delete_remote(file),
+                None => Ok(false),
+            };
         };
         let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
             return Ok(false);
@@ -110,7 +118,11 @@ impl Work<'_> {
         })?;
         // The trash removes its files whole.
         if tree == Some(true) && !file.is_trash() {
-            let Some(inside) = self.attempt(file, |_| list::list(file, cancellable))? else {
+            let inside = self.attempt(file, |_| {
+                root::guard_inside(file, cancellable)?;
+                list::list(file, cancellable)
+            })?;
+            let Some(inside) = inside else {
                 return Ok(false);
             };
             let mut empty = true;

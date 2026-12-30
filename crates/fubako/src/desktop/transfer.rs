@@ -11,7 +11,10 @@
 //! A drag and an offer to the clipboard both need the serial of a recent input: the device
 //! listens to the pointer and keyboard for it.
 
+mod token;
+
 use std::collections::HashMap;
+use std::fs::File;
 use std::io::Read as _;
 use std::os::fd::{AsFd as _, OwnedFd};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -41,6 +44,9 @@ use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{
     Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, delegate_noop, event_created_child,
 };
+use wayland_protocols::xdg::activation::v1::client::xdg_activation_v1::XdgActivationV1;
+
+pub use token::Pending;
 
 use super::uri_list::{self, Copied, GNOME_COPIED, KDE_CUT, URI_LIST};
 use super::wayland;
@@ -49,6 +55,8 @@ use super::wayland;
 const MAX_BYTES: usize = 64 * 1024 * 1024;
 /// A source quiet for this long has stopped sending.
 const STALL_SECONDS: i64 = 5;
+/// How long a text field waits for what is pasted into it.
+const TEXT_PATIENCE: Duration = Duration::from_secs(1);
 
 /// What a drop does with the files.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,6 +146,7 @@ struct Shared {
     manager: Option<WlDataDeviceManager>,
     compositor: Option<WlCompositor>,
     shm: Option<WlShm>,
+    activation: Option<XdgActivationV1>,
     seats: Vec<Seat>,
     /// What is on the clipboard, with the types it is offered as.
     selection: Option<(WlDataOffer, Vec<String>)>,
@@ -434,31 +443,49 @@ impl Device {
         let _ = shared.flush();
     }
 
-    /// The files on the clipboard. Blocks until their source has sent them all.
-    pub fn paste(&self) -> Option<Copied> {
-        let (connection, offer, types) = {
+    /// Asks for the files on the clipboard.
+    pub fn paste(&self) -> Pasted {
+        let shared = self.lock();
+        if let Some((_, copied)) = &shared.own {
+            return Pasted::Own(copied.clone());
+        }
+        let ask = |kind: &str| {
+            let (offer, types) = shared.selection.as_ref()?;
+            types.iter().find(|offered| *offered == kind)?;
+            request(&shared.connection, offer, kind)
+                .inspect_err(|error| tracing::warn!(%error, "cannot ask for the clipboard"))
+                .ok()
+        };
+        Pasted::Sent {
+            gnome: ask(GNOME_COPIED),
+            list: ask(URI_LIST),
+            cut: ask(KDE_CUT),
+        }
+    }
+
+    /// The text on the clipboard, for the window's text fields. Waits only shortly for its source,
+    /// as the window waits too.
+    pub fn paste_text(&self) -> Option<String> {
+        let asked = {
             let shared = self.lock();
             if let Some((_, copied)) = &shared.own {
-                return Some(copied.clone());
+                return Some(copied.as_text());
             }
             let (offer, types) = shared.selection.as_ref()?;
-            (shared.connection.clone(), offer.clone(), types.clone())
+            request(&shared.connection, offer, text_type(types)?).ok()?
         };
-        let read = |kind: &str| {
-            if !types.iter().any(|offered| offered == kind) {
-                return None;
-            }
-            receive(&connection, &offer, kind)
-                .inspect_err(|error| tracing::warn!(%error, "cannot read the clipboard"))
-                .ok()
-                .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-        };
-        if let Some(copied) = read(GNOME_COPIED).and_then(|text| Copied::read_gnome(&text)) {
-            return Some(copied);
-        }
-        let files = uri_list::read(&read(URI_LIST)?);
-        let cut = read(KDE_CUT).is_some_and(|flag| flag.trim() == "1");
-        (!files.is_empty()).then_some(Copied { files, cut })
+        let (sender, text) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
+            .name("fubako-paste".into())
+            .spawn(move || {
+                let _ = sender.send(read_all(asked));
+            })
+            .ok()?;
+        let bytes = text.recv_timeout(TEXT_PATIENCE).ok()?;
+        let bytes = bytes
+            .inspect_err(|error| tracing::warn!(%error, "cannot read the clipboard"))
+            .ok()?;
+        Some(String::from_utf8_lossy(&bytes).into_owned())
     }
 
     /// The files this window cut, which show dimmed until they are pasted.
@@ -468,6 +495,19 @@ impl Device {
             _ => Vec::new(),
         }
     }
+}
+
+/// The best of the offered `types` to read text as.
+fn text_type(types: &[String]) -> Option<&'static str> {
+    let known = [
+        "text/plain;charset=utf-8",
+        "UTF8_STRING",
+        "text/plain",
+        "STRING",
+    ];
+    known
+        .into_iter()
+        .find(|known| types.iter().any(|offered| offered == known))
 }
 
 /// A MIME type no other drag has.
@@ -517,6 +557,7 @@ fn listen(
         manager: None,
         compositor: None,
         shm: None,
+        activation: None,
         seats: Vec::new(),
         selection: None,
         own: None,
@@ -616,16 +657,20 @@ impl State {
             });
             return;
         }
-        let (connection, sender) = (self.connection.clone(), self.sender.clone());
+        let sender = self.sender.clone();
+        let asked = request(&self.connection, &over.offer, URI_LIST);
         let spawned = std::thread::Builder::new()
             .name("fubako-drop".into())
             .spawn(move || {
-                let read = receive(&connection, &over.offer, URI_LIST);
+                let read = asked.and_then(read_all);
                 if read.is_ok() {
                     over.offer.finish();
                 }
                 over.offer.destroy();
-                let _ = connection.flush();
+                // The window may have closed meanwhile.
+                if let Some(backend) = over.offer.backend().upgrade() {
+                    let _ = backend.flush();
+                }
                 let event = match read {
                     Ok(bytes) => Event::Dropped {
                         files: uri_list::read(&String::from_utf8_lossy(&bytes)),
@@ -648,15 +693,17 @@ impl State {
 
     /// Asks what is dragged over the window, on a thread of its own as the source may be slow.
     fn look(&self, offer: &WlDataOffer) {
-        let (connection, sender, offer) =
-            (self.connection.clone(), self.sender.clone(), offer.clone());
+        let Ok(asked) = request(&self.connection, offer, URI_LIST) else {
+            return;
+        };
+        let (sender, offer) = (self.sender.clone(), offer.clone());
         // Only that: the thread must not keep the device from being closed.
         let shared = Arc::downgrade(&self.device.shared);
         let _ = std::thread::Builder::new()
             .name("fubako-look".into())
             .spawn(move || {
                 // Not every source answers before the drop.
-                let Ok(bytes) = receive(&connection, &offer, URI_LIST) else {
+                let Ok(bytes) = read_all(asked) else {
                     return;
                 };
                 let files = uri_list::read(&String::from_utf8_lossy(&bytes));
@@ -695,17 +742,51 @@ impl State {
     }
 }
 
-fn receive(connection: &Connection, offer: &WlDataOffer, kind: &str) -> std::io::Result<Vec<u8>> {
+/// What was on the clipboard, or what its source is still sending. It keeps nothing of the
+/// device, so reading it may take longer than the window is there.
+#[derive(Debug)]
+pub enum Pasted {
+    Own(Copied),
+    Sent {
+        gnome: Option<File>,
+        list: Option<File>,
+        cut: Option<File>,
+    },
+}
+
+impl Pasted {
+    /// Blocks until the source has sent all of it.
+    pub fn read(self) -> Option<Copied> {
+        let (gnome, list, cut) = match self {
+            Self::Own(copied) => return Some(copied),
+            Self::Sent { gnome, list, cut } => (gnome, list, cut),
+        };
+        let read = |pipe: Option<File>| {
+            read_all(pipe?)
+                .inspect_err(|error| tracing::warn!(%error, "cannot read the clipboard"))
+                .ok()
+                .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+        };
+        if let Some(copied) = read(gnome).and_then(|text| Copied::read_gnome(&text)) {
+            return Some(copied);
+        }
+        let files = uri_list::read(&read(list)?);
+        let cut = read(cut).is_some_and(|flag| flag.trim() == "1");
+        (!files.is_empty()).then_some(Copied { files, cut })
+    }
+}
+
+/// Asks the source of an `offer` for its data, which it then writes into this pipe.
+fn request(connection: &Connection, offer: &WlDataOffer, kind: &str) -> std::io::Result<File> {
     let (read, write) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC)?;
     offer.receive(kind.to_owned(), write.as_fd());
     connection.flush().map_err(std::io::Error::other)?;
-    drop(write);
-    read_all(std::fs::File::from(read))
+    Ok(File::from(read))
 }
 
 /// Everything until the source closes the pipe; a source that stalls or sends too much is cut
 /// off with an error.
-fn read_all(mut pipe: std::fs::File) -> std::io::Result<Vec<u8>> {
+fn read_all(mut pipe: File) -> std::io::Result<Vec<u8>> {
     use rustix::event::{PollFd, PollFlags, Timespec, poll};
     let mut bytes = Vec::new();
     let mut chunk = vec![0; 64 * 1024];
@@ -769,6 +850,9 @@ impl Dispatch<WlRegistry, ()> for State {
                 shared.compositor = Some(registry.bind(name, version.min(5), handle, ()));
             }
             "wl_shm" => shared.shm = Some(registry.bind(name, 1, handle, ())),
+            "xdg_activation_v1" => {
+                shared.activation = Some(registry.bind(name, 1, handle, ()));
+            }
             "wl_seat" => shared.seats.push(Seat {
                 proxy: registry.bind(name, 1, handle, ()),
                 device: None,
@@ -1074,5 +1158,13 @@ mod tests {
         assert!(holds_files(&["text/plain".into(), URI_LIST.into()]));
         assert!(holds_files(&[GNOME_COPIED.into()]));
         assert!(!holds_files(&["text/plain".into()]));
+    }
+
+    #[test]
+    fn text_is_read_as_unicode_if_it_can_be() {
+        let types = ["STRING", "text/plain", "text/plain;charset=utf-8"].map(str::to_owned);
+        assert_eq!(text_type(&types), Some("text/plain;charset=utf-8"));
+        assert_eq!(text_type(&types[..1]), Some("STRING"));
+        assert_eq!(text_type(&["image/png".to_owned()]), None);
     }
 }

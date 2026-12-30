@@ -10,6 +10,19 @@ authors.workspace = true
 publish = false
 
 [dependencies]
+bzip2 = "0.6"
+flate2 = "1"
+jiff.workspace = true
+lzma-rust2 = "0.27"
+rustix.workspace = true
+serde_json.workspace = true
+sevenz-rust2 = "0.30"
+tar = { version = "0.4", default-features = false }
+tempfile.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+zip = { version = "9", default-features = false, features = ["aes-crypto", "bzip2", "deflate64", "deflate", "lzma", "ppmd", "zstd", "xz"] }
+zstd = { version = "0.14", default-features = false, features = ["zstdmt"] }
 
 [lints]
 workspace = true

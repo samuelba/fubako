@@ -26,12 +26,6 @@ pub fn window(location: &Location) -> std::io::Result<()> {
     spawn(command)
 }
 
-/// Opens a file in the program the desktop has for it. Blocks for as long as that takes.
-pub fn open(location: &Location) -> Result<(), String> {
-    gio::AppInfo::launch_default_for_uri(&location.uri(), gio::AppLaunchContext::NONE)
-        .map_err(|error| error.message().to_owned())
-}
-
 /// Starts `command` without waiting for it, and reaps it once it ends. It gets no pipes of
 /// Fubako's, which a reader would wait on, and a process group of its own, so that Ctrl+C in the
 /// terminal Fubako runs in leaves it be.

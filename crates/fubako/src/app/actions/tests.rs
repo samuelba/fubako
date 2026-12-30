@@ -1,0 +1,338 @@
+use std::path::Path;
+
+use fubako_core::details::Amount;
+use fubako_core::ops::Change;
+use iced::Size;
+use iced::keyboard::Modifiers;
+use iced::keyboard::key::{Code, Named, Physical};
+
+use super::super::archives::Secret;
+use super::super::files::Event;
+use super::super::jobs::{self, Job, Question};
+use super::super::preview::demo;
+use super::*;
+use crate::app::folder::tests::entry;
+use crate::storage::settings::{Action, For, Packing, Typing};
+
+fn app() -> App {
+    let mut app = demo(fubako_ui::Palette::DARK);
+    app.window = Size::new(1180.0, 760.0);
+    app
+}
+
+fn press(app: &mut App, key: Key, modifiers: Modifiers) {
+    let physical = Physical::Code(Code::KeyA);
+    let _ = app.update(Message::Key(key, physical, modifiers, None));
+}
+
+fn named(app: &mut App, key: Named) {
+    press(app, Key::Named(key), Modifiers::empty());
+}
+
+fn select(app: &mut App, names: &[&str]) {
+    let folder = &mut app.tab_mut().folder;
+    folder.clear_selection();
+    for name in names {
+        let place = (0..folder.len()).find(|at| folder.entry(*at).name == *name);
+        folder.pick(place.unwrap(), super::super::folder::Pick::Toggle);
+    }
+}
+
+fn right_click(app: &mut App, name: Option<&str>) {
+    let folder = &app.tab().folder;
+    let place = name.map(|name| {
+        (0..folder.len())
+            .find(|at| folder.entry(*at).name == name)
+            .unwrap()
+    });
+    let event = Event::Menu(place, Point::new(300.0, 200.0));
+    let id = app.tab().id;
+    let _ = app.update(Message::Files(id, event));
+}
+
+#[tokio::test]
+async fn a_right_click_selects_the_file_it_is_for() {
+    let mut app = app();
+    select(&mut app, &["main.rs", "notes.md"]);
+    right_click(&mut app, Some("notes.md"));
+    assert_eq!(app.selected_files().len(), 2, "one of the selected");
+    right_click(&mut app, Some("talk.odp"));
+    assert_eq!(app.selected_files().len(), 1);
+    assert!(app.menu.is_some());
+    named(&mut app, Named::Escape);
+    assert!(app.menu.is_none());
+    assert_eq!(app.selected_files().len(), 1, "Escape was for the menu");
+    right_click(&mut app, None);
+    assert_eq!(app.selected_files().len(), 0);
+}
+
+#[tokio::test]
+async fn keys_go_through_the_menu_and_choose() {
+    let mut app = app();
+    select(&mut app, &["notes.md"]);
+    let id = app.tab().id;
+    let _ = app.update(Message::Files(id, Event::MenuByKey(Point::ORIGIN)));
+    press(&mut app, Key::Character("r".into()), Modifiers::empty());
+    assert!(app.menu.is_none());
+    assert!(app.renaming.is_some(), "Rename is the only one with R");
+}
+
+#[tokio::test]
+async fn late_programs_are_not_for_the_next_menu() {
+    let mut app = app();
+    right_click(&mut app, Some("notes.md"));
+    let first = app.menus;
+    right_click(&mut app, Some("talk.odp"));
+    let before = format!("{:?}", app.menu);
+    let offer = Offer::Programs(Vec::new(), Vec::new());
+    let _ = app.update(Message::Offered(first, offer.clone()));
+    assert_eq!(format!("{:?}", app.menu), before);
+    let _ = app.update(Message::Offered(app.menus, offer));
+    assert_ne!(format!("{:?}", app.menu), before);
+}
+
+#[tokio::test]
+async fn compressing_asks_for_a_name_first() {
+    let mut app = app();
+    select(&mut app, &["notes.md"]);
+    let _ = app.command(Command::Compress);
+    let number = app.prompts;
+    let tell = |app: &mut App, event| {
+        let _ = app.update(Message::Prompt(number, event));
+    };
+    let name = |app: &App| match &app.prompt {
+        Some(Prompt::Compress(compress)) => compress.name.clone(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(name(&app), "notes");
+    tell(&mut app, prompt::Event::Name("a/b".to_owned()));
+    tell(&mut app, prompt::Event::Submit);
+    assert!(app.prompt.is_some(), "no file is called that");
+    assert!(app.jobs.is_empty());
+    tell(&mut app, prompt::Event::Name("mine".to_owned()));
+    tell(&mut app, prompt::Event::Packing(Packing::TarZst));
+    let compress = match app.prompt.take() {
+        Some(Prompt::Compress(compress)) => compress,
+        other => panic!("{other:?}"),
+    };
+    let pack = compress.into_pack();
+    assert_eq!((pack.stem.as_str(), pack.password), ("mine", None));
+}
+
+#[tokio::test]
+async fn escape_closes_a_prompt_and_nothing_else() {
+    let mut app = app();
+    select(&mut app, &["notes.md"]);
+    let _ = app.command(Command::Properties);
+    assert!(app.is_blocked());
+    let number = app.prompts;
+    let amount = Amount {
+        bytes: 912,
+        ..Amount::default()
+    };
+    let event = prompt::Event::Measured(amount, true);
+    let _ = app.update(Message::Prompt(number, event));
+    named(&mut app, Named::F5);
+    let _ = app.update(Message::PathKey(Key::Named(Named::Escape)));
+    assert!(app.prompt.is_none());
+    assert_eq!(app.selected_files().len(), 1);
+}
+
+#[tokio::test]
+async fn a_program_is_only_run_after_asking() {
+    let mut app = app();
+    select(&mut app, &["setup.sh"]);
+    let entry = Box::new(app.tab().folder.selection()[0].clone());
+    let _ = app.update(Message::CanRun(entry.clone(), false));
+    assert!(app.prompt.is_none());
+    let _ = app.update(Message::CanRun(entry, true));
+    assert!(matches!(app.prompt, Some(Prompt::Run(_))));
+    named(&mut app, Named::Enter);
+    assert!(app.prompt.is_some(), "Enter may be hit by mistake");
+}
+
+#[tokio::test]
+async fn an_archive_waits_for_its_password() {
+    let mut app = app();
+    app.jobs.push(Job::new(
+        7,
+        &Request::Trash(Vec::new()).into(),
+        Purpose::Archive,
+    ));
+    let (reply, answer) = jobs::Reply::channel();
+    let asked = jobs::Event::Password(Location::local("/srv/a.zip"), false, reply);
+    app.confirm = Some(Confirm::Delete(Vec::new()));
+    let _ = app.update(Message::Job(7, asked));
+    assert_eq!(app.locked(), None, "another dialog is before it");
+    let _ = app.update(Message::Dismissed);
+    assert_eq!(app.locked(), Some(7));
+    named(&mut app, Named::Enter);
+    assert!(app.question().is_some(), "nothing was typed yet");
+    let _ = app.update(Message::PasswordTyped(7, Secret("open".to_owned())));
+    let _ = app.update(Message::PasswordShown(7, true));
+    let Some((_, Question::Password { shown, .. })) = app.question() else {
+        panic!("the question is gone");
+    };
+    assert!(shown);
+    named(&mut app, Named::Enter);
+    assert_eq!(answer.try_recv().unwrap(), Some(Secret("open".to_owned())));
+    assert!(app.question().is_none());
+}
+
+#[tokio::test]
+async fn only_folders_of_this_computer_open_as_root() {
+    assert_eq!(
+        root_for(&Location::from_uri("smb://nas/a").unwrap()),
+        Root::Never
+    );
+    assert_eq!(
+        root_for(&Location::from_uri("admin:///etc").unwrap()),
+        Root::Never
+    );
+    assert_ne!(root_for(&Location::local("/etc")), Root::Never);
+}
+
+#[tokio::test]
+async fn emptying_the_trash_asks_first() {
+    let mut app = app();
+    let listed = |app: &App, files: &[Location]| {
+        let asked = (app.tab().id, app.tab().location().clone());
+        Message::TrashListed(app.prompts, asked, Ok(files.to_vec()))
+    };
+    let _ = app.command(Command::EmptyTrash);
+    let _ = app.update(listed(&app, &[]));
+    assert!(app.confirm.is_none());
+    let files = vec![Location::from_uri("trash:///a").unwrap()];
+    let late = listed(&app, &files);
+    let _ = app.update(late.clone());
+    assert_eq!(app.confirm, Some(Confirm::Delete(files)));
+    let _ = app.update(Message::Dismissed);
+    assert!(app.confirm.is_none() && app.jobs.is_empty());
+
+    let close = Confirm::Close(iced::window::Id::unique());
+    app.confirm = Some(close.clone());
+    let _ = app.update(late.clone());
+    assert_eq!(app.confirm, Some(close), "another question is open");
+    app.confirm = None;
+    let _ = app.go(Location::local("/srv"), Way::To);
+    let _ = app.update(late);
+    assert!(app.confirm.is_none(), "the user has gone on");
+}
+
+#[tokio::test]
+async fn a_menu_closes_when_its_folder_is_left() {
+    let mut app = app();
+    right_click(&mut app, Some("notes.md"));
+    let _ = app.update(Message::Command(Command::Up));
+    assert!(app.menu.is_none());
+    let mut app = self::app();
+    let _ = app.open_tab_behind(Location::local("/srv"));
+    right_click(&mut app, Some("notes.md"));
+    let _ = app.update(Message::Command(Command::NextTab));
+    assert!(app.menu.is_none());
+}
+
+#[tokio::test]
+async fn a_menu_is_only_for_the_files_it_was_opened_for() {
+    let mut app = app();
+    right_click(&mut app, Some("notes.md"));
+    // As when a file that was just copied gets selected.
+    select(&mut app, &["talk.odp"]);
+    let trash = Then::Do(Message::Command(Command::Trash));
+    let _ = app.after_menu(trash);
+    assert!(app.menu.is_none() && app.jobs.is_empty());
+    assert!(app.toast.is_some());
+    right_click(&mut app, Some("talk.odp"));
+    let _ = app.after_menu(Then::Do(Message::Command(Command::Rename)));
+    assert!(app.renaming.is_some());
+}
+
+#[tokio::test]
+async fn shortcuts_are_no_letters_of_the_menu() {
+    let mut app = app();
+    right_click(&mut app, Some("notes.md"));
+    press(&mut app, Key::Character("r".into()), Modifiers::CTRL);
+    assert!(app.menu.is_some() && app.renaming.is_none());
+    press(&mut app, Key::Character("r".into()), Modifiers::empty());
+    assert!(app.renaming.is_some());
+    let id = app.tab().id;
+    let _ = app.update(Message::Files(id, Event::MenuByKey(Point::ORIGIN)));
+    assert!(app.menu.is_none() && app.renaming.is_some());
+}
+
+#[tokio::test]
+async fn a_filter_shows_as_long_as_it_is_on() {
+    let mut app = app();
+    app.settings.typing = Typing::Filter;
+    let _ = app.type_name("notes".to_owned());
+    right_click(&mut app, Some("notes.md"));
+    named(&mut app, Named::Escape);
+    assert!(app.menu.is_none() && app.typed.is_some());
+    named(&mut app, Named::Escape);
+    assert!(app.typed.is_none());
+    assert_eq!(app.tab().folder.len(), 16);
+}
+
+#[tokio::test]
+async fn commands_are_for_the_files_a_list_points_to() {
+    let mut app = app();
+    let recent = Location::from_uri("recent:///").unwrap();
+    let real = Location::local("/srv/documents/a.txt");
+    let mut listed = entry(&recent, "12345");
+    listed.target = Some(real.clone());
+    let _ = app.go(recent, Way::To);
+    app.tab_mut().fill(vec![listed]);
+    app.tab_mut().folder.select_all();
+    assert_eq!(app.meant(), [real]);
+}
+
+#[tokio::test]
+async fn what_root_did_is_only_undone_as_root() {
+    let mut app = app();
+    let made = Change::Made(vec![Location::from_uri("admin:///etc/a").unwrap()]);
+    app.history.record(Some(made), false, Purpose::Plain);
+    let _ = app.command(Command::Undo);
+    assert!(app.jobs.is_empty() && app.toast.is_some());
+    let _ = app.go(Location::from_uri("admin:///etc").unwrap(), Way::To);
+    let _ = app.command(Command::Undo);
+    assert_eq!(app.jobs.len(), 1);
+    let file = Location::from_uri("admin:///etc/a").unwrap();
+    assert_eq!(App::deletion(&[file]), "Delete “a” as root for good?");
+}
+
+#[tokio::test]
+async fn new_files_get_a_free_name() {
+    let mut app = app();
+    assert_eq!(app.free_name("notes.md"), "notes 2.md");
+    assert_eq!(app.free_name("other.md"), "other.md");
+    assert_eq!(app.free_name("projects"), "projects 2");
+    let _ = app.update(Message::NewFile(None));
+    assert_eq!(app.jobs.len(), 1);
+}
+
+#[tokio::test]
+async fn the_users_own_actions_show_for_what_they_are_for() {
+    let mut app = app();
+    app.settings.actions = vec![Action {
+        name: "Shrink".to_owned(),
+        command: "true {files}".to_owned(),
+        shown_for: For::Files,
+        endings: vec!["jpg".to_owned()],
+    }];
+    right_click(&mut app, Some("holiday in the mountains with everyone.jpg"));
+    assert!(format!("{:?}", app.menu).contains("Shrink"));
+    right_click(&mut app, Some("notes.md"));
+    assert!(!format!("{:?}", app.menu).contains("Shrink"));
+}
+
+#[tokio::test]
+async fn a_place_in_the_sidebar_has_a_menu_where_it_was_clicked() {
+    let mut app = app();
+    let place = Location::local(Path::new("/srv/projects"));
+    let _ = app.update(Message::PlaceMenu(place));
+    let at = Point::new(80.0, 300.0);
+    let _ = app.update(Message::PlaceMenuAt(at));
+    let menu = app.menu.as_ref().unwrap();
+    assert_eq!(menu.at, at);
+    assert!(format!("{menu:?}").contains("Remove Bookmark"));
+}

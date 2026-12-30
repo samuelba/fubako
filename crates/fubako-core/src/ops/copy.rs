@@ -11,7 +11,7 @@ use gio::prelude::*;
 use rustix::fs::{CWD, RenameFlags, renameat_with};
 use rustix::io::Errno;
 
-use super::{Choice, Conflict, Stop, Work, is_tree, names};
+use super::{Choice, Conflict, Stop, Work, is_tree, names, root};
 use crate::{Entry, Error, Location, list};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -160,6 +160,10 @@ impl Work<'_> {
         let Some(entry) = self.attempt(source, |work| work.entry(source))? else {
             return Ok(Placed::Not);
         };
+        // What is in a new folder needs no other look.
+        if record && !self.guarded(source, target, mode)? {
+            return Ok(Placed::Not);
+        }
         let mut target = target.clone();
         let mut replace = false;
         loop {
@@ -202,6 +206,18 @@ impl Work<'_> {
         }
     }
 
+    /// False if this would have the rights of root where someone else can misuse them.
+    fn guarded(&mut self, source: &Location, target: &Location, mode: Mode) -> Result<bool, Stop> {
+        let cancellable = self.cancellable;
+        let from = source.parent().filter(|_| mode == Mode::Move);
+        let folders = [target.parent(), from];
+        let guarded = self.attempt(target, |_| {
+            let mut folders = folders.iter().flatten();
+            folders.try_for_each(|folder| root::guard(folder, cancellable))
+        })?;
+        Ok(guarded.is_some())
+    }
+
     fn put_once(
         &mut self,
         entry: &Entry,
@@ -211,7 +227,10 @@ impl Work<'_> {
         record: bool,
     ) -> Result<Placed, Failed> {
         let source = &entry.location;
-        if mode == Mode::Move && rename(source, target, replace, self.cancellable)? {
+        if mode == Mode::Move
+            && !is_brought(source, target)
+            && rename(source, target, replace, self.cancellable)?
+        {
             self.progress.files += 1;
             self.lasting |= replace;
             if record && !replace {
@@ -226,7 +245,7 @@ impl Work<'_> {
         let whole = if is_tree(entry) {
             self.copy_tree(entry, target, record && mode == Mode::Copy)?
         } else {
-            self.copy_file(source, target, replace)?;
+            self.copy_file(entry, target, replace)?;
             self.lasting |= replace;
             if record && mode == Mode::Copy && !replace {
                 self.made.push(target.clone());
@@ -264,6 +283,10 @@ impl Work<'_> {
     ) -> Result<bool, Failed> {
         let source = &entry.location;
         create_folder(target, entry.mode.is_some(), self.cancellable)?;
+        let brought = is_brought(source, target);
+        if brought {
+            root::set(target, "unix::mode", 0o700, self.cancellable)?;
+        }
         if record {
             self.made.push(target.clone());
         }
@@ -281,9 +304,13 @@ impl Work<'_> {
         })??;
         // Last, since a folder may not allow its owner to write, and every file changes its time.
         let flags = gio::FileCopyFlags::ALL_METADATA | gio::FileCopyFlags::NOFOLLOW_SYMLINKS;
-        let kept = source
-            .file()
-            .copy_attributes(&target.file(), flags, Some(cancellable));
+        let kept = if brought {
+            root::settle(entry, target, cancellable)
+        } else {
+            let (from, to) = (source.file(), target.file());
+            let kept = from.copy_attributes(&to, flags, Some(cancellable));
+            kept.map_err(Error::from)
+        };
         if let Err(error) = kept {
             tracing::debug!(%error, "a copied folder lost attributes");
         }
@@ -324,12 +351,8 @@ impl Work<'_> {
         Ok(if all { Placed::Merged } else { Placed::Not })
     }
 
-    fn copy_file(
-        &mut self,
-        source: &Location,
-        target: &Location,
-        replace: bool,
-    ) -> Result<(), Failed> {
+    fn copy_file(&mut self, entry: &Entry, target: &Location, replace: bool) -> Result<(), Failed> {
+        let source = &entry.location;
         let stamp = match self.copied {
             Some(_) => Some(self.stamp(source)?),
             None => None,
@@ -349,15 +372,15 @@ impl Work<'_> {
                 progress.bytes = before + u64::try_from(done).unwrap_or(0);
                 dialog.progress(progress);
             };
-            source
-                .file()
-                .copy(
-                    &place.file(),
-                    flags,
-                    Some(self.cancellable),
-                    Some(&mut tell),
-                )
-                .map_err(Error::from)
+            let cancellable = self.cancellable;
+            if is_brought(source, target) {
+                let old = replace.then_some(target);
+                root::bring(entry, place, old, cancellable, &mut tell)
+            } else {
+                let (from, to) = (source.file(), place.file());
+                from.copy(&to, flags, Some(cancellable), Some(&mut tell))
+                    .map_err(Error::from)
+            }
         };
         let finished = copied.and_then(|()| match &part {
             Some(part) if rename(part, target, replace, self.cancellable)? => Ok(()),
@@ -550,6 +573,11 @@ fn part_for(target: &Location, replace: bool) -> Option<Location> {
     let number = NEXT.fetch_add(1, Ordering::Relaxed);
     let name = format!(".fubako-{}-{number}.part", std::process::id());
     Some(target.parent()?.join(name))
+}
+
+/// True if a file of the user, or from elsewhere, comes to a place of root.
+fn is_brought(source: &Location, target: &Location) -> bool {
+    root::is_root(target) && !root::is_root(source)
 }
 
 /// True if both are one file, or `source` is a link to `target`.

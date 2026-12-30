@@ -1,7 +1,11 @@
+//! Wrappers for parts of the window that pass on what the compositor tells Fubako but not iced.
+//!
 //! Dragging files over the window. The compositor keeps the pointer to itself during a drag and
 //! only tells where it is, so [`pointed`] hands that on as if it were the pointer, and every
 //! [`zone`] says when it is over it.
 
+use crate::desktop::transfer::Device;
+use iced::advanced::clipboard;
 use iced::advanced::widget::{Operation, Tree, tree};
 use iced::advanced::{Clipboard, Layout, Shell, Widget, layout, overlay, renderer};
 use iced::{Element, Event, Length, Point, Rectangle, Renderer, Size, Theme, Vector, mouse};
@@ -12,6 +16,10 @@ enum Role<'a, Message> {
     Pointer(Option<Point>),
     /// Tells when the pointer comes and goes during a drag.
     Zone(bool, Box<dyn Fn(bool) -> Message + 'a>),
+    /// Tells where in the window the right button is pressed.
+    Menu(Box<dyn Fn(Point) -> Message + 'a>),
+    /// Lets text fields paste through this device.
+    Pasting(Option<&'a Device>),
 }
 
 struct Wrapper<'a, Message> {
@@ -40,6 +48,47 @@ pub fn zone<'a, Message: 'a>(
         content: content.into(),
         role: Role::Zone(drag, Box::new(on_over)),
     })
+}
+
+/// `content` that has context menus, which are to know where they were asked for. What was asked
+/// about is told by the content itself, before this.
+pub fn menus<'a, Message: 'a>(
+    content: impl Into<Element<'a, Message>>,
+    on_menu: impl Fn(Point) -> Message + 'a,
+) -> Element<'a, Message> {
+    Element::new(Wrapper {
+        content: content.into(),
+        role: Role::Menu(Box::new(on_menu)),
+    })
+}
+
+/// `content` whose text fields read the clipboard through `device`. GNOME tells only the newest
+/// device of a program what is on the clipboard, and that is not the one iced has.
+pub fn pasting<'a, Message: 'a>(
+    content: impl Into<Element<'a, Message>>,
+    device: Option<&'a Device>,
+) -> Element<'a, Message> {
+    Element::new(Wrapper {
+        content: content.into(),
+        role: Role::Pasting(device),
+    })
+}
+
+struct Pasting<'a> {
+    device: Option<&'a Device>,
+    usual: &'a mut dyn Clipboard,
+}
+
+impl Clipboard for Pasting<'_> {
+    fn read(&self, kind: clipboard::Kind) -> Option<String> {
+        let device = self.device.filter(|_| kind == clipboard::Kind::Standard);
+        let text = device.and_then(Device::paste_text);
+        text.or_else(|| self.usual.read(kind))
+    }
+
+    fn write(&mut self, kind: clipboard::Kind, contents: String) {
+        self.usual.write(kind, contents);
+    }
 }
 
 /// The pointer is over the zone.
@@ -109,16 +158,29 @@ impl<Message> Widget<Message, Theme, Renderer> for Wrapper<'_, Message> {
         viewport: &Rectangle,
     ) {
         let cursor = self.cursor(cursor);
+        let mut clipboard = Pasting {
+            device: match self.role {
+                Role::Pasting(device) => device,
+                _ => None,
+            },
+            usual: clipboard,
+        };
         self.content.as_widget_mut().update(
             &mut tree.children[0],
             event,
             layout,
             cursor,
             renderer,
-            clipboard,
+            &mut clipboard,
             shell,
             viewport,
         );
+        if let Role::Menu(on_menu) = &self.role
+            && let Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) = event
+            && let Some(at) = cursor.position_over(layout.bounds())
+        {
+            shell.publish(on_menu(at));
+        }
         if let Role::Zone(drag, on_over) = &self.role {
             let was = tree.state.downcast_mut::<Over>();
             let over = *drag && cursor.is_over(layout.bounds());

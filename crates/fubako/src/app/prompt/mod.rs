@@ -1,0 +1,167 @@
+//! Dialogs the user opens, in which something is filled in or looked at.
+
+pub mod compress;
+pub mod open_with;
+pub mod properties;
+mod run;
+
+use fubako_core::apps::App as Program;
+use fubako_core::details::{Amount, Details};
+use fubako_core::{Entry, Error, Location};
+use iced::keyboard::Key;
+use iced::keyboard::key::Named;
+use iced::{Element, Task};
+
+use super::archives::Secret;
+use super::{App, Message};
+use crate::storage::settings::Packing;
+use compress::Compress;
+use open_with::OpenWith;
+use properties::Properties;
+
+#[derive(Debug)]
+pub enum Prompt {
+    Compress(Compress),
+    OpenWith(OpenWith),
+    /// What to do with a file that can be run.
+    Run(Box<Entry>),
+    Properties(Box<Properties>),
+}
+
+#[derive(Debug, Clone)]
+pub enum Event {
+    Name(String),
+    Packing(Packing),
+    Password(Secret),
+    ShowPassword(bool),
+    Programs(Vec<Program>),
+    Search(String),
+    Pick(usize),
+    Always(bool),
+    Run {
+        in_terminal: bool,
+    },
+    /// Opens the file that could be run in its program instead.
+    Show,
+    Entry(Result<Box<Entry>, Error>),
+    Details(Result<Details, Error>),
+    /// How much there is so far, and whether that is all.
+    Measured(Amount, bool),
+    /// Sets permission bits, or takes them away.
+    Mode(u32, bool),
+    Submit,
+}
+
+impl App {
+    /// An event of the prompt with this number; those of earlier ones are dropped.
+    pub(super) fn prompt_event(&mut self, number: u64, event: Event) -> Task<Message> {
+        if number != self.prompts {
+            return Task::none();
+        }
+        let Some(prompt) = &mut self.prompt else {
+            return Task::none();
+        };
+        match (prompt, event) {
+            (Prompt::Compress(_), Event::Submit) => return self.pack(),
+            (Prompt::Compress(compress), event) => compress.update(event),
+            (Prompt::OpenWith(_), Event::Submit) => return self.open_with_chosen(),
+            (Prompt::OpenWith(open), event) => open.update(event),
+            (Prompt::Run(_), Event::Run { in_terminal }) => return self.run_file(in_terminal),
+            (Prompt::Run(entry), Event::Show) => {
+                let file = entry.destination().clone();
+                self.prompt = None;
+                return self.open_file(file);
+            }
+            (Prompt::Properties(_), Event::Submit) => self.prompt = None,
+            (Prompt::Properties(properties), event) => {
+                let task = properties.update(event);
+                return task.map(move |event| Message::Prompt(number, event));
+            }
+            (Prompt::Run(_), _) => {}
+        }
+        Task::none()
+    }
+
+    pub(super) fn show_prompt(&mut self, prompt: Prompt) -> u64 {
+        self.prompts += 1;
+        self.prompt = Some(prompt);
+        self.prompts
+    }
+
+    /// A key no field in the prompt has taken.
+    pub(super) fn prompt_key(&mut self, key: &Key) -> Task<Message> {
+        match key {
+            Key::Named(Named::Escape) => self.prompt = None,
+            Key::Named(Named::Enter) => return self.prompt_event(self.prompts, Event::Submit),
+            Key::Named(Named::ArrowDown | Named::ArrowUp) => {
+                if let Some(Prompt::OpenWith(open)) = &mut self.prompt {
+                    let by = if *key == Key::Named(Named::ArrowUp) {
+                        -1
+                    } else {
+                        1
+                    };
+                    return open.step(by);
+                }
+            }
+            _ => {}
+        }
+        Task::none()
+    }
+
+    pub(super) fn prompt_view<'a>(&'a self, prompt: &'a Prompt) -> Element<'a, Message> {
+        let number = self.prompts;
+        let send = move |event| Message::Prompt(number, event);
+        match prompt {
+            Prompt::Compress(compress) => compress.view(self.palette, send),
+            Prompt::OpenWith(open) => open.view(self.palette, send),
+            Prompt::Run(entry) => run::view(entry, self.palette, send),
+            Prompt::Properties(properties) => properties.view(self, send),
+        }
+    }
+
+    fn pack(&mut self) -> Task<Message> {
+        let Some(Prompt::Compress(compress)) = self.prompt.take_if(|prompt| match prompt {
+            Prompt::Compress(compress) => compress.objection().is_none(),
+            _ => false,
+        }) else {
+            return Task::none();
+        };
+        let packing = compress.packing;
+        self.settings.change(|settings| settings.packing = packing);
+        let work = super::jobs::Work::Pack(compress.into_pack());
+        self.start(work, super::jobs::Purpose::Archive)
+    }
+
+    fn open_with_chosen(&mut self) -> Task<Message> {
+        let Some(Prompt::OpenWith(open)) = self.prompt.take_if(|prompt| match prompt {
+            Prompt::OpenWith(open) => open.chosen().is_some(),
+            _ => false,
+        }) else {
+            return Task::none();
+        };
+        let Some(program) = open.chosen().cloned() else {
+            return Task::none();
+        };
+        let kind = open.kind.clone().filter(|_| open.always);
+        self.open_in(program.id, program.name, open.files, kind)
+    }
+
+    fn run_file(&mut self, in_terminal: bool) -> Task<Message> {
+        let Some(Prompt::Run(entry)) = self.prompt.take() else {
+            return Task::none();
+        };
+        self.start_program(entry.destination(), in_terminal)
+    }
+
+    /// The files a command is for: the selected ones, or the folder itself.
+    pub(super) fn meant(&self) -> Vec<Location> {
+        let selection = self.tab().folder.selection();
+        if selection.is_empty() {
+            return vec![self.tab().location().clone()];
+        }
+        selection
+            .into_iter()
+            .map(|entry| entry.destination().clone())
+            .collect()
+    }
+}

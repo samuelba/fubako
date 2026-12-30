@@ -29,6 +29,7 @@ allow = [
 exceptions = [
     # Mozilla's CA bundle, used by ureq and rustls for the update check.
     { allow = ["CDLA-Permissive-2.0"], crate = "webpki-roots" },
+    { allow = ["bzip2-1.0.6"], crate = "libbz2-rs-sys" },
 ]
 
 [bans]

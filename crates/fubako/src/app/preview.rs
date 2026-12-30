@@ -6,13 +6,14 @@ use fubako_core::entry::Link;
 use fubako_core::ops::{Conflict, Request, Trouble};
 use fubako_core::{Entry, Error, Location};
 use fubako_ui::Palette;
-use iced::Size;
+use iced::{Point, Size};
 
 use super::folder::Pick;
 use super::folder::tests::entry;
 use super::jobs::{self, Job, Purpose, Question};
 use super::keys::Command;
-use super::{App, Message, pathbar, sidebar, style};
+use super::prompt::{self, Prompt};
+use super::{App, Message, menu, pathbar, sidebar, style};
 use crate::storage::views::Mode;
 
 const WINDOW: Size = Size::new(1180.0, 760.0);
@@ -193,7 +194,7 @@ fn job(app: &mut App, into: &str) -> jobs::Id {
         into: Location::local(into),
     };
     app.jobs
-        .push(Job::new(app.next_job, &request, Purpose::Plain));
+        .push(Job::new(app.next_job, &request.into(), Purpose::Plain));
     app.next_job
 }
 
@@ -257,4 +258,102 @@ async fn deleting_for_good_and_renaming_draw() {
     app.renaming = None;
     let _ = app.command(Command::Delete);
     render(&app, "delete");
+}
+
+fn open_menu(app: &mut App, position: Option<usize>, at: Point) {
+    let event = super::files::Event::Menu(position, at);
+    let id = app.tab().id;
+    let _ = app.update(Message::Files(id, event));
+}
+
+#[tokio::test]
+async fn menus_draw_in_both_schemes() {
+    for (palette, scheme) in [(Palette::DARK, "dark"), (Palette::LIGHT, "light")] {
+        let mut app = demo(palette);
+        open_menu(&mut app, Some(0), Point::new(420.0, 160.0));
+        render(&app, &format!("menu-folder-{scheme}"));
+        open_menu(&mut app, Some(9), Point::new(1100.0, 700.0));
+        let _ = app.update(Message::Menu(menu::Event::Over(menu::Level::Menu, 1)));
+        render(&app, &format!("menu-file-{scheme}"));
+        open_menu(&mut app, None, Point::new(700.0, 500.0));
+        render(&app, &format!("menu-background-{scheme}"));
+    }
+    let mut app = demo(Palette::DARK);
+    app.tab_mut().folder.resize(Size::new(560.0, 320.0));
+    open_menu(&mut app, Some(0), Point::new(200.0, 160.0));
+    render_at(&app, "menu-small", super::MIN_SIZE);
+}
+
+#[tokio::test]
+async fn prompts_draw_in_both_schemes() {
+    use fubako_core::apps::App as Program;
+    use fubako_core::details::{Amount, Details};
+    for (palette, scheme) in [(Palette::DARK, "dark"), (Palette::LIGHT, "light")] {
+        let mut app = demo(palette);
+        app.tab_mut().folder.pick(5, Pick::Only);
+        let entry = app.tab().folder.selection()[0].clone();
+        let _ = app.command(Command::Compress);
+        render(&app, &format!("prompt-compress-{scheme}"));
+
+        let _ = app.command(Command::OpenWith);
+        let programs = ["Archive Manager", "Calculator", "Files", "Text Editor"];
+        let programs = programs.map(|name| Program {
+            id: name.to_owned(),
+            name: name.to_owned(),
+            icon: None,
+        });
+        let event = prompt::Event::Programs(programs.into());
+        let _ = app.update(Message::Prompt(app.prompts, event));
+        render(&app, &format!("prompt-open-with-{scheme}"));
+
+        app.show_prompt(Prompt::Run(Box::new(entry.clone())));
+        render(&app, &format!("prompt-run-{scheme}"));
+
+        app.prompt = None;
+        let _ = app.command(Command::Properties);
+        let details = Details {
+            owner: Some("root".to_owned()),
+            group: Some("users".to_owned()),
+            mode: Some(0o644),
+            created: Some(1_790_000_000),
+            accessed: Some(1_795_000_000),
+            may_change: true,
+            ..Details::default()
+        };
+        let amount = Amount {
+            files: 1,
+            bytes: 48_200,
+            ..Amount::default()
+        };
+        for event in [
+            prompt::Event::Entry(Ok(Box::new(entry))),
+            prompt::Event::Details(Ok(details)),
+            prompt::Event::Measured(amount, true),
+        ] {
+            let _ = app.update(Message::Prompt(app.prompts, event));
+        }
+        render(&app, &format!("prompt-properties-{scheme}"));
+        render_at(&app, &format!("prompt-small-{scheme}"), super::MIN_SIZE);
+        app.prompt = None;
+
+        let id = job(&mut app, "/srv");
+        let (reply, _answer) = jobs::Reply::channel();
+        let archive = Location::local("/srv/documents/photos.zip");
+        let _ = app.update(Message::Job(
+            id,
+            jobs::Event::Password(archive, true, reply),
+        ));
+        render(&app, &format!("password-{scheme}"));
+    }
+}
+
+#[tokio::test]
+async fn a_folder_open_as_root_warns() {
+    for (palette, scheme) in [(Palette::DARK, "dark"), (Palette::LIGHT, "light")] {
+        let mut app = demo(palette);
+        let etc = Location::from_uri("admin:///etc").unwrap();
+        let _ = app.open_tab(etc.clone());
+        app.tab_mut().fill(files(&etc));
+        render(&app, &format!("root-{scheme}"));
+    }
 }

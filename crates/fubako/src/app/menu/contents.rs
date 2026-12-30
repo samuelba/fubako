@@ -1,0 +1,439 @@
+//! What is in a menu, for files, a folder, or a place in the sidebar. Every entry is there also
+//! when it is not possible now, so that they stay where they are; those that never make sense
+//! for what was clicked are left out.
+
+use fubako_archive::Format;
+use fubako_core::apps::App as Program;
+use fubako_core::sort::{Sort, SortBy};
+use fubako_core::templates::Template;
+use fubako_core::{Entry as File, Location};
+use fubako_ui::icon::Icon;
+
+use super::super::Message;
+use super::super::keys::Command;
+use super::{Does, Entry, Item};
+use crate::storage::settings::{Action, For};
+use crate::storage::views::{Mode, View};
+
+pub const OPEN_WITH: &str = "Open With";
+pub const NEW_FILE: &str = "New File";
+/// The most programs listed; the others are behind “Other Program…”.
+const MOST_PROGRAMS: usize = 8;
+
+/// What can be done as root.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Root {
+    Possible,
+    /// GVfs has no support for it.
+    Missing,
+    /// It is being done already, or the folder is on a server.
+    Never,
+}
+
+/// What the entries depend on beside the files.
+#[derive(Debug, Clone, Copy)]
+pub struct Facts<'a> {
+    pub here: &'a Location,
+    /// There may be files on the clipboard.
+    pub can_paste: bool,
+    pub root: Root,
+    pub actions: &'a [Action],
+    pub view: View,
+    pub show_hidden: bool,
+    /// Whether what was clicked is bookmarked.
+    pub bookmarked: bool,
+}
+
+/// Entries in groups with lines between them.
+#[derive(Default)]
+struct Groups(Vec<Item>);
+
+impl Groups {
+    fn with(mut self, group: impl IntoIterator<Item = Option<Entry>>) -> Self {
+        let mut group = group.into_iter().flatten().map(Item::Entry).peekable();
+        if group.peek().is_some() && !self.0.is_empty() {
+            self.0.push(Item::Line);
+        }
+        self.0.extend(group);
+        self
+    }
+}
+
+fn entry(icon: Icon, label: &str, does: Does) -> Entry {
+    Entry {
+        icon: Some(icon),
+        label: label.to_owned(),
+        keys: "",
+        does,
+    }
+}
+
+fn sends(icon: Icon, label: &str, message: Message) -> Entry {
+    entry(icon, label, Does::Send(Box::new(message)))
+}
+
+fn command(icon: Icon, label: &str, keys: &'static str, command: Command) -> Entry {
+    Entry {
+        keys,
+        ..sends(icon, label, Message::Command(command))
+    }
+}
+
+impl Entry {
+    fn bare(self) -> Self {
+        Self { icon: None, ..self }
+    }
+
+    fn when(self, possible: bool) -> Self {
+        let does = if possible { self.does } else { Does::Nothing };
+        Self { does, ..self }
+    }
+
+    /// With a check mark if it is `on`, and no icon otherwise.
+    fn checked(self, on: bool) -> Self {
+        let icon = on.then_some(Icon::Done);
+        Self { icon, ..self }
+    }
+}
+
+fn bookmark(facts: &Facts<'_>, location: &Location) -> Entry {
+    let (icon, label) = if facts.bookmarked {
+        (Icon::Bookmark, "Remove Bookmark")
+    } else {
+        (Icon::BookmarkAdd, "Add Bookmark")
+    };
+    sends(icon, label, Message::Bookmark(location.clone()))
+}
+
+fn as_root(facts: &Facts<'_>) -> Option<Entry> {
+    match facts.root {
+        Root::Possible => Some(command(Icon::Shield, "Open as Root", "", Command::AsRoot)),
+        Root::Missing => {
+            let label = "Open as Root (needs gvfs-admin)";
+            Some(entry(Icon::Shield, label, Does::Nothing))
+        }
+        Root::Never => None,
+    }
+}
+
+fn terminal(folder: &Location) -> Entry {
+    let reachable = folder.reachable_path().is_some();
+    command(Icon::Terminal, "Open in Terminal", "F4", Command::Terminal).when(reachable)
+}
+
+fn actions(facts: &Facts<'_>, fits: impl Fn(&Action) -> bool) -> Vec<Option<Entry>> {
+    let fitting = facts.actions.iter().enumerate();
+    fitting
+        .filter(|(_, action)| fits(action))
+        .map(|(index, action)| Some(sends(Icon::Play, &action.name, Message::Act(index)).bare()))
+        .collect()
+}
+
+/// Whether `file` is an archive that can be unpacked.
+pub fn is_archive(file: &File) -> bool {
+    let name = file.location.file_name();
+    !file.is_folder() && name.is_some_and(|name| Format::of(&name).is_some())
+}
+
+/// The menu of the selected `files`, of which there is at least one.
+pub fn for_files(files: &[&File], facts: &Facts<'_>) -> Vec<Item> {
+    if facts.here.is_trash() {
+        return in_trash(files);
+    }
+    let only = match files {
+        [only] => Some(*only),
+        _ => None,
+    };
+    let folder = only.filter(|file| file.is_folder());
+    let listed = files.iter().any(|file| file.target.is_some());
+    let reachable = files
+        .iter()
+        .all(|file| file.destination().reachable_path().is_some());
+    let archives = files.iter().all(|file| is_archive(file));
+    let has = |present: bool, entry: Entry| present.then_some(entry);
+    let into = folder.map(|folder| folder.destination().clone());
+
+    Groups::default()
+        .with(opening(files, listed))
+        .with([
+            folder.map(|folder| terminal(folder.destination())),
+            folder.and_then(|_| as_root(facts)),
+        ])
+        .with([
+            has(!listed, command(Icon::Cut, "Cut", "Ctrl+X", Command::Cut)),
+            Some(command(Icon::Copy, "Copy", "Ctrl+C", Command::Copy)),
+            into.map(|into| {
+                let paste = Message::PasteInto(into);
+                sends(Icon::Paste, "Paste into Folder", paste).when(facts.can_paste)
+            }),
+            Some(command(
+                Icon::Text,
+                "Copy Path",
+                "Ctrl+Shift+C",
+                Command::CopyPath,
+            )),
+        ])
+        .with([
+            has(
+                !listed,
+                command(Icon::Edit, "Rename…", "F2", Command::Rename).when(only.is_some()),
+            ),
+            has(
+                !listed,
+                command(Icon::Copy, "Duplicate", "", Command::Duplicate).bare(),
+            ),
+            has(
+                !listed,
+                command(Icon::Link, "Make Link", "Ctrl+M", Command::MakeLink),
+            ),
+        ])
+        .with([
+            has(
+                archives,
+                command(Icon::Extract, "Extract Here", "", Command::ExtractHere).when(reachable),
+            ),
+            has(
+                archives,
+                command(Icon::Extract, "Extract To…", "", Command::ExtractTo)
+                    .bare()
+                    .when(reachable),
+            ),
+            has(
+                !listed,
+                command(Icon::Archive, "Compress…", "", Command::Compress).when(reachable),
+            ),
+        ])
+        .with(actions(facts, |action| action.fits(files)))
+        .with([
+            folder.map(|folder| bookmark(facts, folder.destination())),
+            has(
+                !listed,
+                command(Icon::Trash, "Move to Trash", "Del", Command::Trash),
+            ),
+            Some(command(
+                Icon::Info,
+                "Properties",
+                "Alt+Enter",
+                Command::Properties,
+            )),
+        ])
+        .0
+}
+
+/// The ways to open `files`, which may be `listed` from other folders.
+fn opening(files: &[&File], listed: bool) -> [Option<Entry>; 5] {
+    let only = match files {
+        [only] => Some(*only),
+        _ => None,
+    };
+    let folder = only.filter(|file| file.is_folder());
+    let all_folders = files.iter().all(|file| file.is_folder());
+    [
+        Some(command(Icon::FolderOpen, "Open", "Enter", Command::Open)),
+        all_folders.then_some(command(
+            Icon::Plus,
+            "Open in New Tab",
+            "Ctrl+Enter",
+            Command::OpenInTab,
+        )),
+        folder.map(|folder| {
+            let message = Message::OpenWindow(folder.destination().clone());
+            sends(Icon::External, "Open in New Window", message)
+        }),
+        Some(entry(Icon::Package, OPEN_WITH, Does::Open(looking()))),
+        only.filter(|_| listed).map(|file| {
+            let message = Message::Reveal(file.destination().clone());
+            sends(Icon::Folder, "Show in Its Folder", message)
+        }),
+    ]
+}
+
+fn in_trash(files: &[&File]) -> Vec<Item> {
+    let known = files.iter().all(|file| file.trashed.is_some());
+    Groups::default()
+        .with([Some(
+            command(Icon::Undo, "Restore", "", Command::Restore).when(known),
+        )])
+        .with([
+            Some(command(Icon::Cut, "Cut", "Ctrl+X", Command::Cut)),
+            Some(command(Icon::Copy, "Copy", "Ctrl+C", Command::Copy)),
+        ])
+        .with([Some(command(
+            Icon::Trash,
+            "Delete…",
+            "Del",
+            Command::Delete,
+        ))])
+        .with([Some(command(
+            Icon::Info,
+            "Properties",
+            "Alt+Enter",
+            Command::Properties,
+        ))])
+        .0
+}
+
+/// The menu of the folder itself, beside its files.
+pub fn for_folder(facts: &Facts<'_>, is_empty: bool) -> Vec<Item> {
+    let trash = facts.here.is_trash();
+    let listing = matches!(facts.here.scheme(), "recent" | "network" | "computer");
+    let real = !trash && !listing;
+    let has = |present: bool, entry: Entry| present.then_some(entry);
+    let has_files = |present: bool, entry: Entry| has(present, entry.when(!is_empty));
+
+    Groups::default()
+        .with([
+            has(
+                real,
+                command(
+                    Icon::NewFolder,
+                    "New Folder",
+                    "Ctrl+Shift+N",
+                    Command::NewFolder,
+                ),
+            ),
+            has(
+                real,
+                entry(Icon::NewFile, NEW_FILE, Does::Open(new_files(&[]))),
+            ),
+            has_files(
+                trash,
+                command(Icon::Trash, "Empty Trash…", "", Command::EmptyTrash),
+            ),
+        ])
+        .with([
+            has(
+                !listing,
+                command(Icon::Paste, "Paste", "Ctrl+V", Command::Paste).when(facts.can_paste),
+            ),
+            has_files(
+                true,
+                command(Icon::Ok, "Select All", "Ctrl+A", Command::SelectAll).bare(),
+            ),
+        ])
+        .with([
+            has(real, terminal(facts.here)),
+            as_root(facts).filter(|_| real),
+        ])
+        .with([
+            Some(entry(Icon::Grid, "View", Does::Open(views(facts)))),
+            Some(entry(
+                Icon::Sort,
+                "Sort by",
+                Does::Open(orders(facts.view.sort)),
+            )),
+        ])
+        .with(actions(facts, |action| {
+            real && action.shown_for == For::Background
+        }))
+        .with([
+            has(real, bookmark(facts, facts.here)),
+            has(
+                real,
+                command(Icon::Info, "Properties", "Alt+Enter", Command::Properties),
+            ),
+        ])
+        .0
+}
+
+fn views(facts: &Facts<'_>) -> Vec<Item> {
+    let mode = |icon, label, keys, mode| {
+        command(icon, label, keys, Command::Show(mode)).checked(facts.view.mode == mode)
+    };
+    Groups::default()
+        .with([
+            Some(mode(Icon::Grid, "Icons", "Ctrl+1", Mode::Grid)),
+            Some(mode(Icon::List, "List", "Ctrl+2", Mode::List)),
+        ])
+        .with([
+            Some(command(Icon::Zoom, "Larger", "Ctrl++", Command::Zoom(1)).bare()),
+            Some(command(Icon::Zoom, "Smaller", "Ctrl+−", Command::Zoom(-1)).bare()),
+            Some(command(Icon::Zoom, "Usual Size", "Ctrl+0", Command::ZoomReset).bare()),
+        ])
+        .with([Some(
+            command(Icon::Shown, "Hidden Files", "Ctrl+H", Command::ToggleHidden)
+                .checked(facts.show_hidden),
+        )])
+        .0
+}
+
+fn orders(sort: Sort) -> Vec<Item> {
+    let by = |label, by| {
+        let chosen = sort.by == by;
+        let entry = sends(Icon::Done, label, Message::SortBy(by)).checked(chosen);
+        // Choosing it again turns it round.
+        let keys = match (chosen, sort.reversed) {
+            (true, true) => "reversed",
+            _ => "",
+        };
+        Some(Entry { keys, ..entry })
+    };
+    Groups::default()
+        .with([
+            by("Name", SortBy::Name),
+            by("Size", SortBy::Size),
+            by("Type", SortBy::Type),
+            by("Modified", SortBy::Modified),
+        ])
+        .0
+}
+
+/// What stands in “Open With” until the programs are known.
+fn looking() -> Vec<Item> {
+    vec![Item::Entry(entry(Icon::Waiting, "Looking…", Does::Nothing))]
+}
+
+/// The submenu to open `files` in one of `programs`.
+pub fn programs(programs: &[Program], files: &[Location]) -> Vec<Item> {
+    let open = |program: &Program| {
+        let message = Message::OpenIn(program.id.clone(), program.name.clone(), files.to_vec());
+        Some(sends(Icon::Package, &program.name, message).bare())
+    };
+    let other = command(Icon::More, "Other Program…", "", Command::OpenWith).bare();
+    Groups::default()
+        .with(programs.iter().take(MOST_PROGRAMS).map(open))
+        .with([Some(other)])
+        .0
+}
+
+/// The submenu to make a file, empty or from one of `templates`.
+pub fn new_files(templates: &[Template]) -> Vec<Item> {
+    let from = |template: &Template| {
+        let message = Message::NewFile(Some(template.clone()));
+        Some(sends(
+            Icon::File,
+            fubako_core::entry::split_extension(&template.name).0,
+            message,
+        ))
+    };
+    Groups::default()
+        .with([Some(sends(
+            Icon::NewFile,
+            "Empty File",
+            Message::NewFile(None),
+        ))])
+        .with(templates.iter().map(from))
+        .0
+}
+
+/// The menu of a place in the sidebar.
+pub fn for_place(place: &Location, is_bookmark: bool) -> Vec<Item> {
+    let to = |icon, label, message: fn(Location) -> Message| {
+        Some(sends(icon, label, message(place.clone())))
+    };
+    Groups::default()
+        .with([
+            to(Icon::FolderOpen, "Open", Message::Go),
+            to(Icon::Plus, "Open in New Tab", Message::OpenTab),
+            to(Icon::External, "Open in New Window", Message::OpenWindow),
+        ])
+        .with([
+            place
+                .is_trash()
+                .then(|| command(Icon::Trash, "Empty Trash…", "", Command::EmptyTrash)),
+            is_bookmark
+                .then(|| to(Icon::Bookmark, "Remove Bookmark", Message::Bookmark))
+                .flatten(),
+        ])
+        .0
+}

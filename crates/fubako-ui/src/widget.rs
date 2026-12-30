@@ -1,5 +1,7 @@
 //! Fubako's controls: flat icon buttons, segmented pills, chips and the panels they sit on.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use iced::overlay::menu;
 use iced::widget::{button, container, pick_list, row, svg, text, tooltip};
 use iced::{Background, Border, Color, Element, Length, Shadow, Vector};
@@ -14,6 +16,16 @@ pub const CONTROL: f32 = 34.0;
 const SMALL: f32 = 22.0;
 const SMALL_ICON: f32 = 14.0;
 
+/// Whether shadows are left out.
+static FLAT: AtomicBool = AtomicBool::new(false);
+
+/// Leaves out shadows if the window is drawn in software. That draws them also around what it
+/// draws anew, over what is there, so that they get darker each time.
+pub fn drawn_by(renderer: &iced::Renderer) {
+    let software = matches!(renderer, iced::Renderer::Secondary(_));
+    FLAT.store(software, Ordering::Relaxed);
+}
+
 /// The panel of a floating toolbar.
 pub fn floating(palette: Palette) -> impl Fn(&iced::Theme) -> container::Style {
     move |_| container::Style {
@@ -24,10 +36,14 @@ pub fn floating(palette: Palette) -> impl Fn(&iced::Theme) -> container::Style {
             width: 1.0,
             radius: radius::FLOATING.into(),
         },
-        shadow: Shadow {
-            color: Color::BLACK.scale_alpha(0.35),
-            offset: Vector::new(0.0, 8.0),
-            blur_radius: 24.0,
+        shadow: if FLAT.load(Ordering::Relaxed) {
+            Shadow::default()
+        } else {
+            Shadow {
+                color: Color::BLACK.scale_alpha(0.35),
+                offset: Vector::new(0.0, 8.0),
+                blur_radius: 24.0,
+            }
         },
         snap: true,
     }

@@ -15,6 +15,7 @@ use futures::channel::mpsc;
 use futures::{Stream, StreamExt as _};
 use gio::prelude::CancellableExt as _;
 
+use super::archives::{self, Pack, Secret, Unpack};
 use super::format;
 
 pub type Id = u64;
@@ -47,6 +48,8 @@ pub enum Event {
     Progress(Progress),
     Conflict(Box<Conflict>, Reply<Answer>),
     Trouble(Trouble, Reply<Remedy>),
+    /// An archive needs a password; the last one was wrong if it says so.
+    Password(Location, bool, Reply<Option<Secret>>),
     Done(Done),
     /// It ended without saying how.
     Lost,
@@ -63,6 +66,28 @@ pub enum Question {
         trouble: Trouble,
         reply: Reply<Remedy>,
     },
+    Password {
+        archive: Location,
+        wrong: bool,
+        /// What was typed so far, and whether to show it.
+        typed: Secret,
+        shown: bool,
+        reply: Reply<Option<Secret>>,
+    },
+}
+
+/// What an operation does.
+#[derive(Debug, Clone)]
+pub enum Work {
+    Files(Request),
+    Pack(Pack),
+    Unpack(Unpack),
+}
+
+impl From<Request> for Work {
+    fn from(request: Request) -> Self {
+        Self::Files(request)
+    }
 }
 
 /// What an operation is for, which decides what follows it.
@@ -73,6 +98,8 @@ pub enum Purpose {
     PasteCut,
     /// Makes something that is given its name next.
     Create,
+    /// Makes an archive or takes one apart.
+    Archive,
     Undo,
     Redo,
 }
@@ -126,10 +153,10 @@ impl Pace {
 }
 
 impl Job {
-    pub fn new(id: Id, request: &Request, purpose: Purpose) -> Self {
+    pub fn new(id: Id, work: &Work, purpose: Purpose) -> Self {
         Self {
             id,
-            title: title(request),
+            title: title(work),
             purpose,
             started: Instant::now(),
             shown: false,
@@ -137,8 +164,8 @@ impl Job {
             progress: Progress::default(),
             question: None,
             cancelled: false,
-            cut: match request {
-                Request::Move { files, .. } | Request::Trash(files)
+            cut: match work {
+                Work::Files(Request::Move { files, .. } | Request::Trash(files))
                     if purpose == Purpose::PasteCut =>
                 {
                     files.clone()
@@ -151,7 +178,7 @@ impl Job {
     }
 
     /// Starts the operation.
-    pub fn run(&self, request: Request, turns: &Turns) -> impl Stream<Item = Event> + use<> {
+    pub fn run(&self, work: Work, turns: &Turns) -> impl Stream<Item = Event> + use<> {
         let (sender, receiver) = mpsc::unbounded();
         let mut bridge = Bridge {
             sender,
@@ -164,7 +191,11 @@ impl Job {
             .name("fubako-operation".into())
             .stack_size(ops::STACK)
             .spawn(move || {
-                let done = ops::run(request, &mut bridge, &cancellable);
+                let done = match work {
+                    Work::Files(request) => ops::run(request, &mut bridge, &cancellable),
+                    Work::Pack(pack) => archives::pack(&pack, &mut bridge, &cancellable),
+                    Work::Unpack(unpack) => archives::unpack(&unpack, &mut bridge, &cancellable),
+                };
                 bridge.send(Event::Done(done));
             });
         if let Err(error) = spawned {
@@ -276,7 +307,7 @@ impl Drop for Turn {
 }
 
 /// Carries what an operation says to the window, and the answers back.
-struct Bridge {
+pub struct Bridge {
     sender: mpsc::UnboundedSender<Event>,
     turns: Turns,
     turn: Option<Turn>,
@@ -286,6 +317,13 @@ struct Bridge {
 impl Bridge {
     fn send(&self, event: Event) {
         let _ = self.sender.unbounded_send(event);
+    }
+
+    /// Asks for the password of an archive; `None` leaves the archive be.
+    pub fn password(&mut self, archive: &Location, wrong: bool) -> Option<Secret> {
+        let (reply, answer) = Reply::channel();
+        self.send(Event::Password(archive.clone(), wrong, reply));
+        answer.recv().ok().flatten()
     }
 }
 
@@ -333,7 +371,12 @@ pub fn named(files: &[Location]) -> String {
     }
 }
 
-fn title(request: &Request) -> String {
+fn title(work: &Work) -> String {
+    let request = match work {
+        Work::Files(request) => request,
+        Work::Pack(pack) => return format!("Compressing {}", named(&pack.files)),
+        Work::Unpack(unpack) => return format!("Extracting {}", named(&unpack.archives)),
+    };
     match request {
         Request::Copy { files, into } => {
             format!("Copying {} to “{}”", named(files), into.label())
@@ -415,7 +458,7 @@ mod tests {
             files: vec![file],
             into: Location::local("/to"),
         };
-        let mut job = Job::new(1, &request, Purpose::Plain);
+        let mut job = Job::new(1, &request.into(), Purpose::Plain);
         assert_eq!(job.title, "Copying “b.txt” to “to”");
         assert_eq!(job.share(), None);
         job.advance(Progress {
