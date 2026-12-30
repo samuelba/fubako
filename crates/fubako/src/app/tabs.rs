@@ -45,6 +45,7 @@ impl App {
             return self.go_in(id, nearest, Way::To);
         };
         let task = task.map(move |event| Message::Tab(id, event));
+        let task = Task::batch([task, self.connect_tab(id)]);
         if self.tab().id != id {
             return task;
         }

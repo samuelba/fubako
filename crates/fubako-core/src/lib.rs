@@ -7,6 +7,7 @@ pub mod bulk;
 pub mod complete;
 pub mod content;
 pub mod details;
+pub mod devices;
 pub mod entry;
 pub mod error;
 pub mod fold;

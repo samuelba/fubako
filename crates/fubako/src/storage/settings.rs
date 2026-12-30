@@ -36,6 +36,8 @@ pub struct Settings {
     pub packing: Packing,
     /// The user's own entries in the context menu.
     pub actions: Vec<Action>,
+    /// The addresses of the servers used last, without passwords.
+    pub servers: Vec<String>,
 }
 
 impl Default for Settings {
@@ -54,6 +56,7 @@ impl Default for Settings {
             terminal: Terminal::default(),
             packing: Packing::default(),
             actions: Vec::new(),
+            servers: Vec::new(),
         }
     }
 }

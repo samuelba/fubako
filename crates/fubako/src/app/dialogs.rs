@@ -8,7 +8,7 @@ use fubako_ui::{Palette, space, widget};
 use iced::advanced::widget::operate;
 use iced::advanced::widget::operation::{
     self,
-    focusable::{focus_next, focus_previous},
+    focusable::{find_focused, focus_next, focus_previous},
 };
 use iced::widget::{
     Column, Id, Row, checkbox, column, container, opaque, progress_bar, row, scrollable,
@@ -32,13 +32,15 @@ fn card() -> Id {
     Id::new("dialog")
 }
 
-/// Goes to the next text field of the dialog, or to the one before. Those below it stay out of it.
+/// Goes to the next text field of the dialog, or to the one before, and selects what it holds.
+/// Those below the dialog stay out of it.
 pub(super) fn next_field(back: bool) -> Task<Message> {
-    if back {
+    let there = if back {
         operate(operation::scope(card(), focus_previous()))
     } else {
         operate(operation::scope(card(), focus_next()))
-    }
+    };
+    there.chain(operate(find_focused()).then(iced::widget::operation::select_all))
 }
 
 impl App {
@@ -49,8 +51,7 @@ impl App {
             self.confirmation(confirm)
         } else if let Some(prompt) = &self.prompt {
             self.prompt_view(prompt)
-        } else {
-            let (job, question) = self.question()?;
+        } else if let Some((job, question)) = self.question() {
             match question {
                 Question::Conflict {
                     conflict, for_all, ..
@@ -64,6 +65,8 @@ impl App {
                     ..
                 } => password_for(job.id, archive, *wrong, typed, *shown, palette),
             }
+        } else {
+            self.asking()?.view(palette)?
         };
         let width = match &self.prompt {
             // Two names stand beside each other.

@@ -870,7 +870,7 @@ fn root_keeps_what_is_its_own() {
 
     let here = Path::new("/srv/t");
     let root = crate::mount::as_root(&Location::local(here)).unwrap();
-    crate::mount::mount(&root, &gio::Cancellable::new()).unwrap();
+    crate::mount::mount(&root, &gio::Cancellable::new(), &mut |_| None).unwrap();
     let folder = tree(&["tool", "theirs", "tree/in/a", "gone/b"]);
     let at = |name: &str| folder.path().join(name);
     let state = |path: &Path| {

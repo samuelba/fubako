@@ -118,6 +118,7 @@ pub struct Job {
     pub cancelled: bool,
     /// What it moves, if that was cut.
     pub cut: Vec<Location>,
+    uses: Vec<Location>,
     pace: Pace,
     cancellable: gio::Cancellable,
 }
@@ -172,9 +173,16 @@ impl Job {
                 }
                 _ => Vec::new(),
             },
+            uses: used(work),
             pace: Pace::default(),
             cancellable: gio::Cancellable::new(),
         }
+    }
+
+    /// Whether it works on files in `folder`.
+    pub fn is_in(&self, folder: &Location) -> bool {
+        let mut uses = self.uses.iter();
+        uses.any(|it| it.is_within(folder) || folder.is_within(it))
     }
 
     /// Starts the operation.
@@ -368,6 +376,45 @@ pub fn named(files: &[Location]) -> String {
     match files {
         [only] => format!("“{}”", only.label()),
         _ => format::count(files.len(), "item"),
+    }
+}
+
+/// The files and folders it reads or changes.
+fn used(work: &Work) -> Vec<Location> {
+    let with = |files: &[Location], into: &Location| {
+        let into = std::iter::once(into.clone());
+        files.iter().cloned().chain(into).collect()
+    };
+    let request = match work {
+        Work::Files(request) => request,
+        Work::Pack(pack) => return with(&pack.files, &pack.into),
+        Work::Unpack(Unpack { archives, into }) => {
+            // Each goes beside itself otherwise.
+            return archives.iter().chain(into).cloned().collect();
+        }
+    };
+    match request {
+        Request::Copy { files, into }
+        | Request::Move { files, into }
+        | Request::Link { files, into } => with(files, into),
+        Request::Duplicate(files)
+        | Request::Trash(files)
+        | Request::Delete(files)
+        | Request::Revert(Change::Made(files)) => files.clone(),
+        Request::Rename { file, .. } => vec![file.clone()],
+        Request::RenameAll(files) => files.iter().map(|(file, _)| file.clone()).collect(),
+        Request::CreateFolder { parent, .. } | Request::CreateFile { parent, .. } => {
+            vec![parent.clone()]
+        }
+        Request::Restore(files) => files.iter().map(|(_, to)| Location::local(to)).collect(),
+        Request::Revert(Change::Moved(pairs)) => {
+            let both = pairs.iter().flat_map(|(from, to)| [from, to]);
+            both.cloned().collect()
+        }
+        Request::Revert(Change::Trashed(items)) => {
+            let places = items.iter().map(|item| Location::local(&item.original));
+            places.collect()
+        }
     }
 }
 

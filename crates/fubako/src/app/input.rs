@@ -85,6 +85,8 @@ impl App {
             } else {
                 self.cancel_job(id);
             }
+        } else {
+            return self.connection_key(enter);
         }
         Task::none()
     }

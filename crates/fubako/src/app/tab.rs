@@ -5,7 +5,7 @@ mod search;
 use std::time::{Duration, Instant};
 
 use fubako_core::watch::Watch;
-use fubako_core::{Entry, Error, Location, list, mount};
+use fubako_core::{Entry, Error, Location, list};
 use gio::prelude::CancellableExt as _;
 use iced::Task;
 
@@ -65,6 +65,19 @@ struct Load {
     started: Instant,
     /// The folder changed again meanwhile.
     stale: bool,
+    /// The user is there to connect what the folder is on.
+    may_ask: bool,
+}
+
+/// How it is with the server or device the folder is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Link {
+    /// Nothing is known to be in the way.
+    None,
+    /// It has to be connected.
+    Wanted,
+    /// It is being connected.
+    Awaited,
 }
 
 pub struct Tab {
@@ -88,6 +101,7 @@ pub struct Tab {
     /// Where to scroll once the folder is listed.
     scroll: Option<f32>,
     search: Option<Search>,
+    link: Link,
 }
 
 impl std::fmt::Debug for Tab {
@@ -123,6 +137,7 @@ impl Tab {
             watch: None,
             scroll: None,
             search: None,
+            link: Link::None,
         }
     }
 
@@ -207,6 +222,10 @@ impl Tab {
 
     /// Lists the folder for the first time and begins to watch it.
     pub fn open(&mut self) -> Task<Numbered> {
+        self.open_once(true)
+    }
+
+    fn open_once(&mut self, may_ask: bool) -> Task<Numbered> {
         self.stop();
         self.generation += 1;
         self.free = None;
@@ -221,10 +240,42 @@ impl Tab {
         let slow = Task::perform(tokio::time::sleep(PATIENCE), move |()| {
             (generation, Event::Slow)
         });
-        Task::batch([self.load(true), changes, slow])
+        Task::batch([self.load(may_ask), changes, slow])
+    }
+
+    /// What this tab wants connected, once.
+    pub fn take_wanted(&mut self) -> Option<(Location, u64)> {
+        if self.link != Link::Wanted {
+            return None;
+        }
+        self.link = Link::Awaited;
+        Some((self.location().clone(), self.generation))
+    }
+
+    /// Whether the listing with this number still waits for a connection.
+    pub fn waits_for(&self, generation: u64) -> bool {
+        self.link == Link::Awaited && self.generation == generation
+    }
+
+    /// Goes on with the listing with this number, as its folder is connected, or cannot be.
+    pub fn connected(&mut self, generation: u64, done: Result<(), Error>) -> Task<Numbered> {
+        if !self.waits_for(generation) {
+            return Task::none();
+        }
+        match done {
+            // If it still is not connected, asking again would not end.
+            Ok(()) => self.open_once(false),
+            Err(error) => {
+                self.link = Link::None;
+                self.slow = false;
+                self.folder.fail(error);
+                Task::none()
+            }
+        }
     }
 
     fn stop(&mut self) {
+        self.link = Link::None;
         if let Some(load) = self.load.take() {
             load.cancellable.cancel();
         }
@@ -236,23 +287,18 @@ impl Tab {
         }
     }
 
-    /// Lists the folder. One that is not mounted is only mounted if it `may_ask` for a password.
+    /// Lists the folder. One that is not connected only will be if this `may_ask` for a password.
     fn load(&mut self, may_ask: bool) -> Task<Numbered> {
         let cancellable = gio::Cancellable::new();
         self.load = Some(Load {
             cancellable: cancellable.clone(),
             started: Instant::now(),
             stale: false,
+            may_ask,
         });
         let generation = self.generation;
         let listed = self.location().clone();
-        let listing = work::run(move || {
-            if may_ask {
-                list_mounted(&listed, &cancellable)
-            } else {
-                list::list(&listed, &cancellable)
-            }
-        });
+        let listing = work::run(move || list::list(&listed, &cancellable));
         Task::batch([
             Task::perform(listing, move |listed| {
                 let broken = || Error::Other("The folder could not be read".to_owned());
@@ -281,6 +327,9 @@ impl Tab {
     }
 
     fn load_again(&mut self, may_ask: bool) -> Task<Numbered> {
+        if self.link != Link::None {
+            return Task::none();
+        }
         if self.folder.results {
             return if may_ask {
                 self.search_now()
@@ -338,6 +387,12 @@ impl Tab {
                     None => {}
                 }
             }
+            Err(Error::NotMounted) if load.as_ref().is_some_and(|load| load.may_ask) => {
+                self.folder.empty();
+                self.slow = true;
+                self.link = Link::Wanted;
+                return Ok(Task::none());
+            }
             // It was there and is not any more.
             Err(Error::NotFound) if self.folder.state == State::Ready => return Err(Gone),
             Err(error) => self.folder.fail(error),
@@ -363,18 +418,6 @@ impl Tab {
 /// The tab's folder was removed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Gone;
-
-/// Lists a folder. One that is opened as root has to be mounted first, for which the desktop asks
-/// for the password.
-fn list_mounted(folder: &Location, cancellable: &gio::Cancellable) -> Result<Vec<Entry>, Error> {
-    match list::list(folder, cancellable) {
-        Err(Error::NotMounted) if folder.scheme() == "admin" => {
-            mount::mount(folder, cancellable)?;
-            list::list(folder, cancellable)
-        }
-        listed => listed,
-    }
-}
 
 /// The folder in `parent` that `below` is in, when it is.
 fn child_towards(parent: &Location, below: &Location) -> Option<Location> {

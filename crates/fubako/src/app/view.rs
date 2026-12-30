@@ -14,6 +14,7 @@ use super::dragging::{Dragging, Zone};
 use super::files::{self, Files};
 use super::folder::State;
 use super::keys::Command;
+use super::sidebar::Leads;
 use super::splitter::{self, Colors};
 use super::tab::Tab;
 use super::{App, Message, changes, columns, drops, format, pathbar, search, sidebar, style};
@@ -65,7 +66,12 @@ impl App {
                     self.palette,
                     &drop,
                     &sidebar::Does {
-                        go: Message::Go,
+                        go: |leads| match leads {
+                            Leads::To(location) => Message::Go(location),
+                            Leads::Device(id) => Message::OpenDevice(id),
+                            Leads::Connect => Message::ConnectTo,
+                        },
+                        eject: Message::RemoveDevice,
                         open_tab: Message::OpenTab,
                         menu: Message::PlaceMenu,
                         menu_at: Message::PlaceMenuAt,
@@ -415,7 +421,12 @@ impl App {
                 };
                 let name = self.name_of(tab.location());
                 let title = format!("“{name}” cannot be shown");
-                (icon, palette.warning, title, Some(error.to_string()))
+                let words = match error {
+                    // The user did not want to log in after all.
+                    Error::Cancelled => Error::NotMounted.to_string(),
+                    error => error.to_string(),
+                };
+                (icon, palette.warning, title, Some(words))
             }
         };
         let mut note = column![
@@ -426,6 +437,16 @@ impl App {
         .align_x(Alignment::Center);
         if let Some(more) = more {
             note = note.push(text(more).size(13).style(style::muted(palette)));
+        }
+        if let State::Failed(error) = &tab.folder.state
+            && !tab.location().is_local()
+        {
+            let label = match error {
+                Error::Cancelled | Error::NotMounted => "Connect",
+                _ => "Try Again",
+            };
+            let again = Message::Command(Command::Reload);
+            note = note.push(widget::secondary_button(label, palette, again));
         }
         Some(
             container(note)

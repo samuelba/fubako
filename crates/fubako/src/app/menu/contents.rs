@@ -4,13 +4,14 @@
 
 use fubako_archive::Format;
 use fubako_core::apps::App as Program;
+use fubako_core::devices::Device;
 use fubako_core::sort::{Sort, SortBy};
 use fubako_core::templates::Template;
 use fubako_core::{Entry as File, Location};
 use fubako_ui::icon::Icon;
 
-use super::super::Message;
 use super::super::keys::Command;
+use super::super::{Message, sidebar};
 use super::{Does, Entry, Item};
 use crate::storage::settings::{Action, For};
 use crate::storage::views::{Mode, View};
@@ -440,7 +441,7 @@ pub fn new_files(templates: &[Template]) -> Vec<Item> {
 }
 
 /// The menu of a place in the sidebar.
-pub fn for_place(place: &Location, is_bookmark: bool) -> Vec<Item> {
+pub fn for_place(place: &Location, is_bookmark: bool, device: Option<&Device>) -> Vec<Item> {
     let to = |icon, label, message: fn(Location) -> Message| {
         Some(sends(icon, label, message(place.clone())))
     };
@@ -457,6 +458,10 @@ pub fn for_place(place: &Location, is_bookmark: bool) -> Vec<Item> {
             is_bookmark
                 .then(|| to(Icon::Bookmark, "Remove Bookmark", Message::Bookmark))
                 .flatten(),
+            device.filter(|device| device.removable).map(|device| {
+                let message = Message::RemoveDevice(device.id.clone());
+                sends(Icon::Eject, sidebar::removal(device.kind), message)
+            }),
         ])
         .0
 }

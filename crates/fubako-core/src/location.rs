@@ -1,8 +1,10 @@
 //! Where a file or folder is: a local path, or a GVfs URI such as `smb://nas/photos`.
 
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
 use std::path::{Component, Path, PathBuf};
+use std::sync::{LazyLock, Mutex, PoisonError};
 
 use gio::prelude::*;
 use percent_encoding::{AsciiSet, CONTROLS, percent_decode, percent_encode};
@@ -36,6 +38,43 @@ pub enum Location {
     Remote(String),
 }
 
+/// What follows `scheme://`, without a password, and with escapes for what would end the path.
+fn tidied(scheme: &str, rest: &str) -> String {
+    let (server, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    let mut tidy = match server.rsplit_once('@') {
+        Some((user, host)) => {
+            let user = user.split_once(':').map_or(user, |(user, _)| user);
+            format!("{user}@{host}")
+        }
+        None => server.to_owned(),
+    };
+    let web = matches!(scheme, "http" | "https");
+    for (at, letter) in path.char_indices() {
+        let code = path.as_bytes().get(at + 1..at + 3);
+        let escaped = code.is_some_and(|code| code.iter().all(u8::is_ascii_hexdigit));
+        match letter {
+            '#' if !web => tidy.push_str("%23"),
+            '?' if !web => tidy.push_str("%3F"),
+            '%' if !escaped => tidy.push_str("%25"),
+            letter => tidy.push(letter),
+        }
+    }
+    tidy
+}
+
+/// Keeps what GVfs knows of the server, or the share, that `uri` is on. It would free that with
+/// the last file there, even if another thread is just making one, and crash.
+fn keep_known(uri: &str) {
+    static KNOWN: LazyLock<Mutex<HashMap<String, gio::File>>> = LazyLock::new(Mutex::default);
+    // `smb:`, nothing and the server; GVfs tells the shares of a server apart.
+    let length = if uri.starts_with("smb://") { 4 } else { 3 };
+    let top: String = uri.split_inclusive('/').take(length).collect();
+    let mut known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
+    known
+        .entry(top)
+        .or_insert_with_key(|top| gio::File::for_uri(top));
+}
+
 impl Location {
     /// A local path, made absolute against the working directory, without `.` and `..`.
     pub fn local(path: impl AsRef<Path>) -> Self {
@@ -48,7 +87,8 @@ impl Location {
         Self::Local(normalized(&absolute))
     }
 
-    /// Reads a URI; `None` for text that is not one, or a `file://` URI of another host.
+    /// Reads a URI; `None` for text that is not one, or a `file://` URI of another host. A
+    /// password in it is left out.
     pub fn from_uri(uri: &str) -> Option<Self> {
         let (scheme, rest) = uri.split_once("://")?;
         let valid = scheme.starts_with(|c: char| c.is_ascii_alphabetic())
@@ -60,6 +100,7 @@ impl Location {
         }
         if !scheme.eq_ignore_ascii_case("file") {
             let scheme = scheme.to_ascii_lowercase();
+            let rest = tidied(&scheme, rest);
             let trimmed = rest.trim_end_matches('/');
             let root = !trimmed.contains('/');
             return Some(Self::Remote(match (root, trimmed.is_empty()) {
@@ -89,7 +130,10 @@ impl Location {
     pub fn file(&self) -> gio::File {
         match self {
             Self::Local(path) => gio::File::for_path(path),
-            Self::Remote(uri) => gio::File::for_uri(uri),
+            Self::Remote(uri) => {
+                keep_known(uri);
+                gio::File::for_uri(uri)
+            }
         }
     }
 
@@ -132,6 +176,18 @@ impl Location {
             Self::Local(_) => "file",
             Self::Remote(uri) => uri.split("://").next().unwrap_or_default(),
         }
+    }
+
+    /// The server it is on, as the address calls it.
+    pub fn host(&self) -> Option<String> {
+        if self.is_local() {
+            return None;
+        }
+        let uri = self.uri();
+        let (_, rest) = uri.split_once("://")?;
+        let server = rest.split('/').next()?;
+        let host = server.rsplit_once('@').map_or(server, |(_, host)| host);
+        (!host.is_empty()).then(|| host.to_owned())
     }
 
     pub fn is_trash(&self) -> bool {
@@ -282,6 +338,36 @@ mod tests {
     }
 
     #[test]
+    fn a_password_is_left_out() {
+        assert_eq!(uri("sftp://me:s3@cret@h/a").uri(), "sftp://me@h/a");
+        assert_eq!(uri("smb://D;me:secret@h").uri(), "smb://D;me@h/");
+        assert_eq!(uri("smb://me@h:445/a:b@c").uri(), "smb://me@h:445/a:b@c");
+    }
+
+    #[test]
+    fn a_name_is_not_cut_at_a_number_sign() {
+        let odd = uri("smb://nas/C#/what?/100%/a%20b%2");
+        assert_eq!(odd.uri(), "smb://nas/C%23/what%3F/100%25/a%20b%252");
+        assert_eq!(uri(&odd.uri()), odd);
+        assert_eq!(uri("https://h/a?b=1#c").uri(), "https://h/a?b=1#c");
+    }
+
+    /// GVfs crashes here unless what it knows of the share is kept.
+    #[test]
+    fn many_threads_use_the_same_share() {
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    let photo = uri("smb://nas/photos/a.jpg");
+                    for _ in 0..20_000 {
+                        assert_eq!(photo.file().uri(), "smb://nas/photos/a.jpg");
+                    }
+                });
+            }
+        });
+    }
+
+    #[test]
     fn local_paths_survive_the_way_through_a_uri() {
         for path in [
             "/",
@@ -387,5 +473,14 @@ mod tests {
             .map(Location::label)
             .collect();
         assert_eq!(labels, ["/", "a", "b"]);
+    }
+
+    #[test]
+    fn servers_go_by_their_name() {
+        let host = |uri: &str| Location::from_uri(uri).unwrap().host();
+        assert_eq!(host("smb://me@nas/x/y"), Some("nas".to_owned()));
+        assert_eq!(host("sftp://nas:2222/"), Some("nas:2222".to_owned()));
+        assert_eq!(host("trash:///"), None);
+        assert_eq!(Location::local("/etc").host(), None);
     }
 }

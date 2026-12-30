@@ -196,7 +196,11 @@ impl App {
     fn place_menu(&mut self, place: &Location) {
         self.path = None;
         self.leave_typing();
-        let items = contents::for_place(place, self.is_bookmarked(place));
+        let items = {
+            let device = self.devices.iter();
+            let mut device = device.filter(|it| it.folder.as_ref() == Some(place));
+            contents::for_place(place, self.is_bookmarked(place), device.next())
+        };
         self.menu = Some(Menu::new(Point::ORIGIN, items));
         self.menu_for = None;
         self.menus += 1;
@@ -421,8 +425,8 @@ impl App {
         };
         // A file that is a link is not watched where it leads.
         if let Ok(bookmarks) = bookmarks::load(&path) {
-            self.sections = super::sidebar::sections(&bookmarks);
             self.bookmarks = bookmarks;
+            self.list_places();
         }
         self.toast(done)
     }

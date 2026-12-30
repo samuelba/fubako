@@ -1,6 +1,8 @@
 //! Draws the window with made-up folders, without a display. With `FUBAKO_PREVIEW=<folder>` the
 //! pictures are written there to look at.
 
+use std::sync::{Mutex, PoisonError};
+
 use fubako_core::bookmarks::Bookmark;
 use fubako_core::content::audio::Audio;
 use fubako_core::content::color::color;
@@ -98,7 +100,7 @@ pub fn demo(palette: Palette) -> App {
     app.bookmarks = ["/srv/projects", "/srv/photos/2026"]
         .map(|path| Bookmark::new(Location::local(path)))
         .into();
-    app.sections = sidebar::sections(&app.bookmarks);
+    app.sections = sidebar::sections(&app.bookmarks, &app.devices);
     let tab = app.tab_mut();
     tab.folder.size = Size::new(WINDOW.width - sidebar::WIDTH, WINDOW.height - 80.0);
     tab.free = Some(139_000_000_000);
@@ -184,6 +186,9 @@ fn render(app: &App, name: &str) {
 }
 
 fn render_at(app: &App, name: &str, size: Size) {
+    // Vulkan's loader crashes when two threads load the drivers at once.
+    static DRAWING: Mutex<()> = Mutex::new(());
+    let _alone = DRAWING.lock().unwrap_or_else(PoisonError::into_inner);
     let settings = iced::Settings::default();
     let mut simulator = iced_test::Simulator::with_size(settings, size, app.view());
     let snapshot = simulator.snapshot(&app.theme).expect("the window draws");
@@ -270,6 +275,33 @@ async fn renaming_many_files_draws() {
         render(&app, &format!("rename-number-{scheme}"));
         edit(&mut app, Edit::Pattern("Sum/mer".to_owned()));
         render(&app, &format!("rename-wrong-{scheme}"));
+    }
+}
+
+#[tokio::test]
+async fn servers_and_devices_draw_in_both_schemes() {
+    use super::connect::tests::{ask, connecting, login, stick};
+    for (palette, scheme) in [(Palette::DARK, "dark"), (Palette::LIGHT, "light")] {
+        let mut app = connecting(palette);
+        let _ = app.update(Message::Devices(vec![stick(Some("/media/stick"))]));
+        render(&app, &format!("connect-waits-{scheme}"));
+        let answer = ask(&mut app, login(false));
+        render(&app, &format!("connect-login-{scheme}"));
+        drop(answer);
+        let answer = ask(&mut app, login(true));
+        render(&app, &format!("connect-wrong-{scheme}"));
+        drop(answer);
+        let mut app = demo(palette);
+        app.settings.servers = vec!["smb://nas/photos".into(), "sftp://me@web/srv/www".into()];
+        let _ = app.update(Message::ConnectTo);
+        render(&app, &format!("connect-server-{scheme}"));
+        app.prompt = None;
+        let _ = app.go(
+            Location::from_uri("smb://nas/photos").unwrap(),
+            super::tab::Way::To,
+        );
+        app.tab_mut().folder.fail(fubako_core::Error::NotMounted);
+        render(&app, &format!("connect-failed-{scheme}"));
     }
 }
 

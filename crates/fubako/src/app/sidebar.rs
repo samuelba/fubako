@@ -2,6 +2,7 @@
 
 use fubako_core::Location;
 use fubako_core::bookmarks::Bookmark;
+use fubako_core::devices::{Device, Kind};
 use fubako_core::places::Place;
 use fubako_ui::icon::Icon;
 use fubako_ui::{Palette, space, widget};
@@ -17,7 +18,37 @@ pub const WIDTH: f32 = 204.0;
 pub struct Item {
     pub icon: Icon,
     pub label: String,
-    pub location: Location,
+    pub leads: Leads,
+    /// The device that can be removed here, and how that is called.
+    pub eject: Option<(String, &'static str)>,
+}
+
+/// What a click on a row does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Leads {
+    To(Location),
+    /// Connects the device with this id and goes there.
+    Device(String),
+    /// Asks for a server.
+    Connect,
+}
+
+impl Item {
+    fn new(icon: Icon, label: impl Into<String>, leads: Leads) -> Self {
+        Self {
+            icon,
+            label: label.into(),
+            leads,
+            eject: None,
+        }
+    }
+
+    fn location(&self) -> Option<&Location> {
+        match &self.leads {
+            Leads::To(location) => Some(location),
+            Leads::Device(_) | Leads::Connect => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,14 +72,39 @@ pub fn icon(place: Place) -> Icon {
     }
 }
 
+/// What it is called to let go of a device.
+pub fn removal(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Server | Kind::Disk => "Disconnect",
+        Kind::Usb | Kind::Disc | Kind::Phone | Kind::Camera => "Eject",
+    }
+}
+
+fn device(device: &Device) -> Item {
+    let icon = match device.kind {
+        Kind::Disk => Icon::Drive,
+        Kind::Usb => Icon::Usb,
+        Kind::Disc => Icon::Disc,
+        Kind::Phone => Icon::Phone,
+        Kind::Camera => Icon::Camera,
+        Kind::Server => Icon::Server,
+    };
+    let leads = match &device.folder {
+        Some(folder) => Leads::To(folder.clone()),
+        None => Leads::Device(device.id.clone()),
+    };
+    let removable = device.removable.then(|| device.id.clone());
+    Item {
+        eject: removable.map(|id| (id, removal(device.kind))),
+        ..Item::new(icon, device.name.clone(), leads)
+    }
+}
+
 /// What the sidebar lists.
-pub fn sections(bookmarks: &[Bookmark]) -> Vec<Section> {
+pub fn sections(bookmarks: &[Bookmark], devices: &[Device]) -> Vec<Section> {
     let place = |place: Place| {
-        Some(Item {
-            icon: icon(place),
-            label: place.name().to_owned(),
-            location: place.location()?,
-        })
+        let leads = Leads::To(place.location()?);
+        Some(Item::new(icon(place), place.name(), leads))
     };
     let mut sections = vec![Section {
         title: "Places",
@@ -59,28 +115,30 @@ pub fn sections(bookmarks: &[Bookmark]) -> Vec<Section> {
             .collect(),
     }];
     if !bookmarks.is_empty() {
-        let items = bookmarks.iter().map(|bookmark| Item {
-            icon: if bookmark.location.is_local() {
+        let items = bookmarks.iter().map(|bookmark| {
+            let icon = if bookmark.location.is_local() {
                 Icon::Bookmark
             } else {
                 Icon::Server
-            },
-            label: bookmark.label(),
-            location: bookmark.location.clone(),
+            };
+            Item::new(icon, bookmark.label(), Leads::To(bookmark.location.clone()))
         });
         sections.push(Section {
             title: "Bookmarks",
             items: items.collect(),
         });
     }
-    let network = Location::from_uri("network:///").map(|location| Item {
-        icon: Icon::Network,
-        label: "Network".to_owned(),
-        location,
-    });
+    let network = Location::from_uri("network:///")
+        .map(|location| Item::new(Icon::Network, "Network", Leads::To(location)));
+    let connect = Item::new(Icon::Plus, "Connect to Server…", Leads::Connect);
     sections.push(Section {
         title: "Devices",
-        items: place(Place::Computer).into_iter().chain(network).collect(),
+        items: place(Place::Computer)
+            .into_iter()
+            .chain(devices.iter().map(device))
+            .chain(network)
+            .chain([connect])
+            .collect(),
     });
     sections
 }
@@ -91,7 +149,7 @@ fn active(sections: &[Section], current: &Location) -> Option<(usize, usize)> {
         let found = content
             .items
             .iter()
-            .position(|item| item.location == *current);
+            .position(|item| item.location() == Some(current));
         found.map(|item| (section, item))
     })
 }
@@ -106,7 +164,8 @@ pub struct Drop<Message> {
 
 /// What the rows do.
 pub struct Does<Message> {
-    pub go: fn(Location) -> Message,
+    pub go: fn(Leads) -> Message,
+    pub eject: fn(String) -> Message,
     pub open_tab: fn(Location) -> Message,
     pub menu: fn(Location) -> Message,
     /// Where in the window the menu asked for before this is to be.
@@ -159,14 +218,23 @@ pub fn view<'a, Message: Clone + 'a>(
                 .width(Length::Fill)
                 .padding([6.0, space::S])
                 .style(widget::ghost(palette, fill))
-                .on_press((does.go)(item.location.clone()));
-            let entry = mouse_area(entry)
-                .on_middle_press((does.open_tab)(item.location.clone()))
-                .on_right_press((does.menu)(item.location.clone()));
-            let (on_over, location) = (drop.on_over, item.location.clone());
-            list = list.push(drops::zone(entry, drop.dragging, move |over| {
-                on_over((number, index), over.then(|| location.clone()))
-            }));
+                .on_press((does.go)(item.leads.clone()));
+            let mut entry: Element<'a, Message> = entry.into();
+            if let Some(location) = item.location() {
+                let area = mouse_area(entry)
+                    .on_middle_press((does.open_tab)(location.clone()))
+                    .on_right_press((does.menu)(location.clone()));
+                let (on_over, location) = (drop.on_over, location.clone());
+                entry = drops::zone(area, drop.dragging, move |over| {
+                    on_over((number, index), over.then(|| location.clone()))
+                });
+            }
+            if let Some((id, label)) = &item.eject {
+                let eject = Some((does.eject)(id.clone()));
+                let eject = widget::small_icon_button(Icon::Eject, label, palette, eject);
+                entry = row![entry, eject].align_y(Alignment::Center).into();
+            }
+            list = list.push(entry);
         }
     }
     let list = container(
@@ -189,15 +257,40 @@ mod tests {
         let titles = |sections: Vec<Section>| -> Vec<_> {
             sections.iter().map(|section| section.title).collect()
         };
-        assert_eq!(titles(sections(&[])), ["Places", "Devices"]);
+        assert_eq!(titles(sections(&[], &[])), ["Places", "Devices"]);
         let one = [Bookmark::new(Location::local("/srv/work"))];
-        assert_eq!(titles(sections(&one)), ["Places", "Bookmarks", "Devices"]);
+        assert_eq!(
+            titles(sections(&one, &[])),
+            ["Places", "Bookmarks", "Devices"]
+        );
+    }
+
+    #[test]
+    fn devices_lead_to_their_files_once_they_are_connected() {
+        let mut stick = Device {
+            id: "stick".to_owned(),
+            name: "Stick".to_owned(),
+            kind: Kind::Usb,
+            folder: None,
+            root: None,
+            removable: false,
+        };
+        let row = |stick: &Device| {
+            let sections = sections(&[], std::slice::from_ref(stick));
+            sections[1].items[1].clone()
+        };
+        assert_eq!(row(&stick).leads, Leads::Device("stick".to_owned()));
+        assert_eq!(row(&stick).eject, None);
+        let folder = Location::local("/run/media/me/Stick");
+        (stick.folder, stick.removable) = (Some(folder.clone()), true);
+        assert_eq!(row(&stick).leads, Leads::To(folder));
+        assert_eq!(row(&stick).eject, Some(("stick".to_owned(), "Eject")));
     }
 
     #[test]
     fn a_folder_listed_twice_is_marked_once() {
         let home = Place::Home.location().unwrap();
-        let sections = sections(&[Bookmark::new(home.clone())]);
+        let sections = sections(&[Bookmark::new(home.clone())], &[]);
         assert_eq!(active(&sections, &home), Some((0, 0)));
         assert_eq!(active(&sections, &Location::local("/nonexistent")), None);
     }

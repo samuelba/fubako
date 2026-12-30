@@ -165,7 +165,8 @@ async fn an_archive_waits_for_its_password() {
     let _ = app.update(Message::Job(7, asked));
     assert_eq!(app.locked(), None, "another dialog is before it");
     let _ = app.update(Message::Dismissed);
-    assert_eq!(app.locked(), Some(7));
+    let locked = app.locked().map(|(who, _)| who);
+    assert_eq!(locked, Some(super::super::Asking::Job(7)));
     named(&mut app, Named::Enter);
     assert!(app.question().is_some(), "nothing was typed yet");
     let _ = app.update(Message::PasswordTyped(7, Secret("open".to_owned())));

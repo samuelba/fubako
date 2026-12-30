@@ -12,27 +12,18 @@ use gio::prelude::*;
 
 use crate::Location;
 
-/// The main loop of the thread that GIO reports to.
-static CONTEXT: LazyLock<glib::MainContext> = LazyLock::new(|| {
+/// Starts the thread that GIO reports to. It runs GLib's default main loop, as GVfs tells of
+/// drives nowhere else.
+static LOOP: LazyLock<()> = LazyLock::new(|| {
     // Loads GVfs, in a few milliseconds. On the other thread that could still go on while the
     // program ends, which GLib does not survive.
     let _ = gio::Vfs::default();
-    let context = glib::MainContext::new();
-    let own = context.clone();
     let spawned = std::thread::Builder::new()
         .name("fubako-gio".into())
-        .spawn(move || {
-            let result = own.with_thread_default(|| {
-                glib::MainLoop::new(Some(&own), false).run();
-            });
-            if let Err(error) = result {
-                tracing::error!(%error, "GIO's main loop did not start");
-            }
-        });
+        .spawn(|| glib::MainLoop::new(None, false).run());
     if let Err(error) = spawned {
         tracing::error!(%error, "GIO's main loop did not start");
     }
-    context
 });
 
 thread_local! {
@@ -41,7 +32,9 @@ thread_local! {
 
 /// Runs `work` on the thread of GIO's main loop.
 pub(crate) fn on_loop(work: impl FnOnce() + Send + 'static) {
-    CONTEXT.invoke(work);
+    LazyLock::force(&LOOP);
+    // `invoke` would run it right here while the loop is still starting.
+    glib::idle_add_once(work);
 }
 
 /// Watches a folder, or a file, until it is dropped.

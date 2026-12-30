@@ -4,6 +4,7 @@ mod actions;
 mod archives;
 mod changes;
 mod columns;
+mod connect;
 mod dialogs;
 mod dragging;
 mod drops;
@@ -40,6 +41,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use fubako_core::bookmarks::{self, Bookmark};
+use fubako_core::devices::{self, Device as Drive};
 use fubako_core::ops::{Choice, Remedy};
 use fubako_core::places::Place;
 use fubako_core::templates::Template;
@@ -48,6 +50,8 @@ use fubako_core::{Entry, Error, Location};
 use fubako_ui::art::Art;
 use fubako_ui::{Palette, Scheme};
 use futures::StreamExt as _;
+use iced::advanced::widget::operate;
+use iced::advanced::widget::operation::focusable::unfocus;
 use iced::keyboard::{self, Modifiers};
 use iced::widget::operation;
 use iced::{Point, Size, Subscription, Task, Theme, event, window};
@@ -241,6 +245,15 @@ pub enum Message {
     GlanceResized(f32),
     GlanceSettled,
     LinkFollowed(String),
+    /// Something about what is being connected, by its number.
+    Connection(connect::Id, connect::Event),
+    /// The drives, phones and servers there are.
+    Devices(Vec<Drive>),
+    /// Opens or disconnects the device with this id.
+    OpenDevice(String),
+    RemoveDevice(String),
+    /// Asks for the address of a server.
+    ConnectTo,
 }
 
 #[derive(Debug, Clone)]
@@ -249,6 +262,13 @@ struct Toast {
     number: u64,
     /// A button, with what it does.
     action: Option<(&'static str, Command)>,
+}
+
+/// What asks for a password.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Asking {
+    Job(jobs::Id),
+    Connection(connect::Id),
 }
 
 pub struct App {
@@ -272,6 +292,10 @@ pub struct App {
     view_changes: u64,
     bookmarks: Vec<Bookmark>,
     sections: Vec<sidebar::Section>,
+    devices: Vec<Drive>,
+    connections: Vec<connect::Connection>,
+    /// Counts the connections.
+    connected: connect::Id,
     home: Location,
     thumbs: Thumbs,
     glance: Glance,
@@ -360,7 +384,10 @@ impl App {
             letters: 0,
             view_changes: 0,
             bookmarks: Vec::new(),
-            sections: sidebar::sections(&[]),
+            sections: sidebar::sections(&[], &[]),
+            devices: Vec::new(),
+            connections: Vec::new(),
+            connected: 0,
             thumbs: Thumbs::default(),
             glance: Glance::default(),
             special: special_folders(),
@@ -449,6 +476,7 @@ impl App {
         Subscription::batch([
             Subscription::run(appearance::changes).map(Message::SystemScheme),
             Subscription::run(bookmark_changes).map(Message::Bookmarks),
+            Subscription::run(device_changes).map(Message::Devices),
             window::resize_events().map(|(id, size)| Message::Resized(id, size)),
             window::close_requests().map(Message::CloseRequested),
             event::listen_with(input::input),
@@ -468,7 +496,7 @@ impl App {
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
-        let before = self.locked();
+        let (before, blocked) = (self.locked(), self.is_blocked());
         let task = match message {
             Message::Thumbs(event) => {
                 self.thumbs.update(event);
@@ -500,24 +528,39 @@ impl App {
                 self.use_pane_of(id);
                 self.take_in(*message)
             }
+            message @ (Message::Connection(..)
+            | Message::Devices(_)
+            | Message::OpenDevice(_)
+            | Message::RemoveDevice(_)
+            | Message::ConnectTo) => self.update_connections(message),
             message => self.take_in(message),
         };
+        self.drop_connections();
         let task = Task::batch([task, self.fetch_thumbs(), self.follow_selection()]);
         let now = self.locked();
-        if now.is_some() && now != before {
+        if let Some((_, field)) = now.as_ref().filter(|now| Some(*now) != before.as_ref()) {
             // The field is on top now, perhaps after another dialog was closed.
-            return Task::batch([task, operation::focus(archives::password_field())]);
+            let begin = operation::focus(field.clone()).chain(operation::select_all(field.clone()));
+            return Task::batch([task, begin]);
+        }
+        if self.is_blocked() && !blocked && self.prompt.is_none() {
+            // What is typed is not for a field below the dialog. Prompts take the focus themselves.
+            return Task::batch([task, operate(unfocus())]);
         }
         task
     }
 
-    /// The operation whose question for a password is the dialog on top.
-    fn locked(&self) -> Option<jobs::Id> {
+    /// Who asks for a password in the dialog on top, and the field to begin with.
+    fn locked(&self) -> Option<(Asking, iced::widget::Id)> {
         if self.confirm.is_some() || self.prompt.is_some() {
             return None;
         }
-        let (job, question) = self.question()?;
-        matches!(question, jobs::Question::Password { .. }).then_some(job.id)
+        if let Some((job, question)) = self.question() {
+            return matches!(question, jobs::Question::Password { .. })
+                .then(|| (Asking::Job(job.id), archives::password_field()));
+        }
+        let connection = self.asking()?;
+        Some((Asking::Connection(connection.id), connection.field()?))
     }
 
     fn take_in(&mut self, message: Message) -> Task<Message> {
@@ -571,8 +614,8 @@ impl App {
                 return Task::future(work::run(self.save_views())).discard();
             }
             Message::Bookmarks(bookmarks) => {
-                self.sections = sidebar::sections(&bookmarks);
                 self.bookmarks = bookmarks;
+                self.list_places();
             }
             Message::SaveViews(_) | Message::Display(None) => {}
             Message::SystemScheme(scheme) => {
@@ -645,7 +688,10 @@ impl App {
 
     /// A dialog has to be answered first.
     fn is_blocked(&self) -> bool {
-        self.confirm.is_some() || self.prompt.is_some() || self.question().is_some()
+        self.confirm.is_some()
+            || self.prompt.is_some()
+            || self.question().is_some()
+            || self.asking().is_some()
     }
 
     /// Closes the dialog on top, unless it is one that an operation waits for.
@@ -777,6 +823,14 @@ fn bookmark_changes() -> impl futures::Stream<Item = Vec<Bookmark>> {
             futures::future::ready(loaded.ok())
         })
         .boxed()
+}
+
+/// The devices now and after every change; none in tests, which must not depend on them.
+fn device_changes() -> impl futures::Stream<Item = Vec<Drive>> {
+    if cfg!(test) {
+        return futures::stream::empty().boxed();
+    }
+    devices::watch().boxed()
 }
 
 /// Puts the window in full screen, or takes it out.

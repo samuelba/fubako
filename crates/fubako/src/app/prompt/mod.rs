@@ -1,6 +1,7 @@
 //! Dialogs the user opens, in which something is filled in or looked at.
 
 pub mod compress;
+pub mod connect;
 pub mod open_with;
 pub mod properties;
 pub mod rename;
@@ -16,9 +17,11 @@ use iced::widget::operation;
 use iced::{Element, Task};
 
 use super::archives::Secret;
+use super::tab::Way;
 use super::{App, Message};
 use crate::storage::settings::Packing;
 use compress::Compress;
+use connect::Connect;
 use open_with::OpenWith;
 use properties::Properties;
 use rename::Rename;
@@ -31,6 +34,7 @@ pub enum Prompt {
     Run(Box<Entry>),
     Properties(Box<Properties>),
     Rename(Box<Rename>),
+    Connect(Connect),
 }
 
 #[derive(Debug, Clone)]
@@ -55,6 +59,9 @@ pub enum Event {
     /// Sets permission bits, or takes them away.
     Mode(u32, bool),
     Rename(rename::Edit),
+    Address(String),
+    /// Strikes a server from the list of those used before.
+    Forget(usize),
     Submit,
 }
 
@@ -93,6 +100,10 @@ impl App {
                 if let Some(mode) = mode {
                     return operation::focus(rename::field(mode));
                 }
+            }
+            (Prompt::Connect(connect), event) => {
+                let target = connect.update(event, &mut self.settings);
+                return self.go_to_server(target);
             }
             (Prompt::Run(_) | Prompt::Rename(_), _) => {}
         }
@@ -134,7 +145,16 @@ impl App {
             Prompt::Run(entry) => run::view(entry, self.palette, send),
             Prompt::Properties(properties) => properties.view(self, send),
             Prompt::Rename(rename) => rename.view(self.palette, send),
+            Prompt::Connect(connect) => connect.view(&self.settings.servers, self.palette, send),
         }
+    }
+
+    fn go_to_server(&mut self, target: Option<Location>) -> Task<Message> {
+        let Some(server) = target else {
+            return Task::none();
+        };
+        self.prompt = None;
+        self.go(server, Way::To)
     }
 
     fn rename_all(&mut self) -> Task<Message> {
