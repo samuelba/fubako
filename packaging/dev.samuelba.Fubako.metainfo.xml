@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>dev.samuelba.Fubako</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Fubako</name>
+  <summary>Browse and organize your files</summary>
+  <description>
+    <p>
+      Fubako is a file manager for Linux desktops. Click through the path or type it with
+      completion, and start typing in a folder to jump to a file in that folder. It opens archives,
+      servers and phones, and shows how your files are synced.
+    </p>
+    <ul>
+      <li>Tabs, two panes, icons or a list</li>
+      <li>A path bar that turns into a text field with completion</li>
+      <li>Typing jumps within the folder; searching below it is a key of its own</li>
+      <li>Compress and extract archives, and look into them first</li>
+      <li>A preview of pictures, text, Markdown, music and archives</li>
+      <li>Windows shares, SFTP, WebDAV, drives and phones</li>
+      <li>Syncthing's status on files and folders</li>
+      <li>Your terminal, and your own entries in the context menu</li>
+      <li>Undo for copying, moving, renaming and the trash</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">dev.samuelba.Fubako.desktop</launchable>
+  <url type="homepage">https://github.com/samuelba/fubako</url>
+  <url type="bugtracker">https://github.com/samuelba/fubako/issues</url>
+  <url type="vcs-browser">https://github.com/samuelba/fubako</url>
+  <developer id="dev.samuelba">
+    <name>Samuel Bachmann</name>
+  </developer>
+  <provides>
+    <binary>fubako</binary>
+    <mediatype>inode/directory</mediatype>
+  </provides>
+  <categories>
+    <category>System</category>
+    <category>FileTools</category>
+    <category>FileManager</category>
+  </categories>
+  <branding>
+    <color type="primary" scheme_preference="light">#f4efe6</color>
+    <color type="primary" scheme_preference="dark">#16181d</color>
+  </branding>
+  <content_rating type="oars-1.1"/>
+</component>

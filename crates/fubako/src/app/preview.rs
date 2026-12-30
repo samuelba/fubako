@@ -94,7 +94,7 @@ fn files(folder: &Location) -> Vec<Entry> {
 
 pub fn demo(palette: Palette) -> App {
     let documents = Location::local("/srv/documents");
-    let (mut app, _) = App::new(vec![documents.clone()], Vec::new());
+    let (mut app, _) = App::new(vec![documents.clone()], &[]);
     app.palette = palette;
     app.theme = style::theme(palette);
     app.bookmarks = ["/srv/projects", "/srv/photos/2026"]
@@ -535,6 +535,46 @@ async fn prompts_draw_in_both_schemes() {
             jobs::Event::Password(archive, true, reply),
         ));
         render(&app, &format!("password-{scheme}"));
+    }
+}
+
+#[tokio::test]
+async fn settings_and_the_notice_of_a_release_draw() {
+    use super::release::{Stage, Step};
+    use super::settings::Edit;
+    use crate::storage::settings::{Action, For};
+    use fubako_update::Version;
+    for (palette, scheme) in [(Palette::DARK, "dark"), (Palette::LIGHT, "light")] {
+        let mut app = demo(palette);
+        app.settings.actions = vec![Action {
+            name: "Shrink pictures".to_owned(),
+            command: "mogrify -resize 50% {files}".to_owned(),
+            shown_for: For::Files,
+            endings: vec!["png".to_owned(), "jpg".to_owned()],
+        }];
+        let found = Ok(Some(Version::new(0, 2, 0)));
+        let _ = app.update(Message::Release(Step::Looked { asked: true, found }));
+        render(&app, &format!("release-{scheme}"));
+        for (section, name) in super::settings::sections() {
+            let _ = app.show_settings(section);
+            let stands = Edit::Stands(super::settings::on_cosmic(), None);
+            let _ = app.update(Message::Prompt(app.prompts, prompt::Event::Setting(stands)));
+            render(&app, &format!("settings-{name}-{scheme}"));
+            if scheme == "dark" {
+                render_at(&app, &format!("settings-{name}-small"), super::MIN_SIZE);
+            }
+        }
+        let _ = app.show_settings(super::settings::Section::Actions);
+        for edit in [
+            Edit::Action(Some(0)),
+            Edit::ActionCommand("sh -c 'mogrify {files}'".to_owned()),
+        ] {
+            let _ = app.update(Message::Prompt(app.prompts, prompt::Event::Setting(edit)));
+        }
+        render(&app, &format!("settings-action-{scheme}"));
+        app.prompt = None;
+        app.release.stage = Stage::Installed(Version::new(0, 2, 0));
+        render_at(&app, &format!("release-small-{scheme}"), super::MIN_SIZE);
     }
 }
 

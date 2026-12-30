@@ -317,21 +317,21 @@ fn is_code(word: &str) -> bool {
     word.contains(|c: char| c.is_whitespace() || "|&;<>()$`\\\"'".contains(c))
 }
 
-/// True if a shell takes the word after `words` for commands, as after `bash -lc`.
+/// True if a shell takes the word after `words` for commands, as after `bash -lc` or `sh -c --`.
 fn is_shell_code(words: &[OsString]) -> bool {
     const SHELLS: [&str; 9] = [
         "ash", "bash", "csh", "dash", "fish", "ksh", "sh", "tcsh", "zsh",
     ];
-    let Some((last, before)) = words.split_last() else {
-        return false;
+    let is_code = |word: &OsString| {
+        let word = word.to_string_lossy();
+        word == "--command" || !word.starts_with("--") && word.contains('c')
     };
-    let last = last.to_string_lossy();
-    let is_option = last.starts_with('-') && !last.starts_with("--") && last.ends_with('c');
     let is_shell = |word: &OsString| {
         let name = Path::new(word).file_name().unwrap_or_default();
         SHELLS.iter().any(|shell| name == *shell)
     };
-    (is_option || last == "--command") && before.iter().any(is_shell)
+    let is_option = |word: &&OsString| word.to_string_lossy().starts_with(['-', '+']);
+    words.iter().rev().take_while(is_option).any(is_code) && words.iter().any(is_shell)
 }
 
 #[cfg(test)]
@@ -381,6 +381,9 @@ mod tests {
         for line in [
             "sh -c 'cat {file}'",
             "bash -lc {file}",
+            "sh -ce {file}",
+            "sh -c -- {file}",
+            "sh -c -e {file}",
             "/usr/bin/env zsh -c {files}",
             "fish --command {dir}",
             "xterm -e 'vim {file}'",

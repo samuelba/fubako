@@ -1,11 +1,17 @@
 //! The command line.
 
-use clap::Parser;
+use clap::{Parser, Subcommand, ValueEnum};
 use fubako_core::{Location, complete};
 
 /// A file manager for Linux
 #[derive(Debug, Parser)]
-#[command(name = "fubako", version, about)]
+#[command(
+    name = "fubako",
+    version,
+    about,
+    args_conflicts_with_subcommands = true,
+    disable_help_subcommand = true
+)]
 pub struct Cli {
     /// Folders to open, each in a tab: paths or addresses such as <smb://nas/photos>
     #[arg(value_name = "LOCATION")]
@@ -13,9 +19,33 @@ pub struct Cli {
     /// Show the given files selected in their folder instead
     #[arg(long)]
     pub select: bool,
+    /// Answers other programs over D-Bus; the bus starts this
+    #[arg(long, hide = true, exclusive = true)]
+    pub service: bool,
+    #[command(subcommand)]
+    pub request: Option<Request>,
 }
 
-/// What to open: the folders, and the files to select in the first.
+#[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
+pub enum Request {
+    /// Open all folders in Fubako, or in what opened them before
+    Default {
+        #[arg(value_enum)]
+        what: What,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum What {
+    /// Folders open in Fubako from now on
+    Set,
+    /// Folders open in what opened them before
+    Unset,
+    /// Tell whether folders open in Fubako
+    Status,
+}
+
+/// What to open: the folders, and the files to select in them.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Opening {
     pub folders: Vec<Location>,
@@ -82,6 +112,21 @@ mod tests {
         let opening = opening(&["a.txt"], path);
         assert_eq!(opening.folders, [Location::local(path)]);
         assert_eq!(opening.selected, [Location::local(path).join("a.txt")]);
+    }
+
+    #[test]
+    fn a_request_is_told_from_a_folder() {
+        let request = |arguments: &[&str]| {
+            let cli = Cli::try_parse_from(["fubako"].iter().chain(arguments));
+            cli.ok().map(|cli| cli.request)
+        };
+        let set = Request::Default { what: What::Set };
+        assert_eq!(request(&["default", "set"]), Some(Some(set)));
+        assert_eq!(request(&["default"]), None);
+        for folder in [&["./default"] as &[_], &["--", "default"], &["help"]] {
+            assert_eq!(request(folder), Some(None), "{folder:?}");
+        }
+        assert_eq!(request(&["--service", "/etc"]), None);
     }
 
     #[test]

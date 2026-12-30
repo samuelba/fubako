@@ -11,7 +11,7 @@ use iced::widget::scrollable::{Direction, Scrollbar};
 use iced::widget::text::{Span, Wrapping};
 use iced::widget::{
     Column, column, container, image, markdown, rich_text, row, scrollable, space as gap, span,
-    svg, text,
+    text,
 };
 use iced::{Background, Border, Color, ContentFit, Element, Font, Length, Padding, Theme, font};
 
@@ -115,8 +115,7 @@ impl App {
         let picture: Element<'a, Message> = if let Some(thumb) = found {
             shown(thumb, self.thumbs.scale)
         } else {
-            let art = self.art(entry).handle(ICON);
-            svg(art).width(ICON).height(ICON).into()
+            self.picture_view(entry, ICON)
         };
         container(picture).center_x(Length::Fill).into()
     }

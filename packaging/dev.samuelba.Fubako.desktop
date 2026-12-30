@@ -1,0 +1,26 @@
+[Desktop Entry]
+Type=Application
+Name=Fubako
+GenericName=File Manager
+Comment=Browse and organize files
+Exec=fubako %U
+Icon=dev.samuelba.Fubako
+Terminal=false
+Categories=System;FileTools;FileManager;
+Keywords=folder;file;files;manager;explorer;browser;disk;filesystem;network;smb;archive;
+MimeType=inode/directory;
+StartupNotify=true
+StartupWMClass=dev.samuelba.Fubako
+Actions=new-window;network;trash;
+
+[Desktop Action new-window]
+Name=New Window
+Exec=fubako
+
+[Desktop Action network]
+Name=Network
+Exec=fubako network:///
+
+[Desktop Action trash]
+Name=Trash
+Exec=fubako trash:///

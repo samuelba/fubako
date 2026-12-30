@@ -25,6 +25,7 @@ pub enum Command {
     /// The tab with this number, from 0.
     Tab(usize),
     NewWindow,
+    Settings,
     Quit,
     Fullscreen,
     ToggleHidden,
@@ -96,6 +97,7 @@ pub fn command(key: &Key, physical: Physical, modifiers: Modifiers) -> Option<Co
             't' => Command::NewTab,
             'w' => Command::CloseTab,
             'n' => Command::NewWindow,
+            ',' => Command::Settings,
             'q' => Command::Quit,
             'h' => Command::ToggleHidden,
             'd' => Command::Bookmark,

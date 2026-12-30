@@ -21,8 +21,13 @@ fn without_replaced(path: &Path) -> PathBuf {
 
 /// Opens another window at `location`.
 pub fn window(location: &Location) -> std::io::Result<()> {
+    windows(std::slice::from_ref(location))
+}
+
+/// Opens another window with a tab for each of `locations`.
+pub fn windows(locations: &[Location]) -> std::io::Result<()> {
     let mut command = Command::new(exe()?);
-    command.arg("--").arg(location.uri());
+    command.arg("--").args(locations.iter().map(Location::uri));
     spawn(command)
 }
 

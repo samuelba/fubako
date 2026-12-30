@@ -12,7 +12,7 @@ use iced::advanced::widget::operation::{
 };
 use iced::widget::{
     Column, Id, Row, checkbox, column, container, opaque, progress_bar, row, scrollable,
-    space as gap, svg, text,
+    space as gap, text,
 };
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding, Task};
 
@@ -24,6 +24,7 @@ use super::{App, Message, format, style};
 
 const WIDTH: f32 = 460.0;
 const WIDE: f32 = 640.0;
+const WIDEST: f32 = 720.0;
 const PANEL_WIDTH: f32 = 340.0;
 /// The most operations shown at once.
 const MOST_JOBS: usize = 3;
@@ -71,6 +72,7 @@ impl App {
         let width = match &self.prompt {
             // Two names stand beside each other.
             Some(Prompt::Rename(_)) if self.confirm.is_none() => WIDE,
+            Some(Prompt::Settings(_)) if self.confirm.is_none() => WIDEST,
             _ => WIDTH,
         };
         // It scrolls in a window that is too small for it.
@@ -184,7 +186,7 @@ impl App {
         let facts = facts.join(", ");
         let color = widget::distinct(palette.text, &facts);
         row![
-            svg(self.art(entry).handle(40.0)).width(40).height(40),
+            self.picture_view(entry, 40.0),
             column![
                 text(label).size(12).color(palette.muted),
                 text(facts).size(13).color(color),

@@ -326,8 +326,7 @@ async fn a_page_over_tls_is_trusted_by_its_own_certificate_only() {
     let made = rcgen::generate_simple_self_signed(vec!["syncthing".to_owned()]).unwrap();
     let other = rcgen::generate_simple_self_signed(vec!["syncthing".to_owned()]).unwrap();
     let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(made.signing_key.serialize_der()));
-    #[allow(deprecated)]
-    let provider = tokio_rustls::rustls::crypto::ring::default_provider();
+    let provider = tokio_rustls::rustls::crypto::aws_lc_rs::default_provider();
     let tls = ServerConfig::builder_with_provider(Arc::new(provider))
         .with_safe_default_protocol_versions()
         .unwrap()

@@ -9,7 +9,7 @@ use fubako_ui::icon::Icon;
 use fubako_ui::{Palette, space, widget};
 use futures::channel::mpsc;
 use gio::prelude::CancellableExt as _;
-use iced::widget::{Column, checkbox, column, container, row, svg, text};
+use iced::widget::{Column, checkbox, column, container, row, text};
 use iced::{Alignment, Element, Length, Task};
 
 use super::Event;
@@ -140,8 +140,7 @@ impl Properties {
         let palette = app.palette;
         let mut heading = row![].spacing(space::M).align_y(Alignment::Center);
         if let Some(entry) = &self.entry {
-            let picture = app.art(entry).handle(48.0);
-            heading = heading.push(svg(picture).width(48).height(48));
+            heading = heading.push(app.picture_view(entry, 48.0));
         }
         let title = match self.files.as_slice() {
             [only] => only.label(),

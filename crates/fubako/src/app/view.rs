@@ -82,7 +82,9 @@ impl App {
                 folder
             }
         });
-        let window = column![self.toolbar(), self.line(), body];
+        // It has a place also when it is not there, so that the files keep theirs.
+        let notice = self.release_notice().unwrap_or_else(|| gap().into());
+        let window = column![self.toolbar(), self.line(), notice, body];
         let at = self.drag.as_ref().map(|drag| drag.at);
         let window = drops::pointed(window, at);
         let toast = self.toast.as_ref();
@@ -192,6 +194,7 @@ impl App {
                 self.settings.preview,
                 Some(Command::TogglePreview)
             ),
+            button(Icon::Settings, "Settings (Ctrl+,)", Some(Command::Settings)),
         ]
         .spacing(space::XS)
         .padding(space::S)
@@ -230,7 +233,7 @@ impl App {
         let place = Padding {
             top: space::S + pathbar::HEIGHT + 4.0,
             left: space::S + buttons(4.0),
-            right: space::S + buttons(4.0),
+            right: space::S + buttons(5.0),
             bottom: 0.0,
         };
         Some(container(offers).padding(place).into())
@@ -266,7 +269,7 @@ impl App {
             &tab.folder,
             self.palette,
             &self.cut,
-            |entry| self.art(entry),
+            |entry, side| self.picture(entry, side),
             move |event| Message::Files(id, event),
         )
         .pictured(|entry| self.thumb(entry), self.thumbs.scale)

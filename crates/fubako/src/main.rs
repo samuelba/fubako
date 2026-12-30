@@ -1,8 +1,9 @@
 use std::ffi::OsString;
 
 use clap::Parser as _;
-use fubako::cli::Cli;
-use fubako::desktop::activation;
+use fubako::cli::{Cli, Request, What};
+use fubako::desktop::default::{self, Folders};
+use fubako::desktop::{activation, service};
 use fubako_core::{Location, thumbs};
 
 fn main() -> anyhow::Result<()> {
@@ -15,10 +16,43 @@ fn main() -> anyhow::Result<()> {
         .with_writer(std::io::stderr)
         .init();
     let cli = Cli::parse();
+    if cli.service {
+        return service::run();
+    }
+    if let Some(Request::Default { what }) = cli.request {
+        return folders(what);
+    }
     let current = std::env::current_dir().map_or_else(|_| Location::local("/"), Location::local);
     let opening = cli.opening(&current);
     let token = activation::from_env();
     fubako::app::run(opening.folders, opening.selected, token)?;
+    Ok(())
+}
+
+/// Changes or tells what folders open in.
+fn folders(what: What) -> anyhow::Result<()> {
+    let Some(folders) = Folders::here() else {
+        anyhow::bail!("there is no home folder");
+    };
+    let said = match what {
+        What::Set => {
+            folders.set().map_err(anyhow::Error::msg)?;
+            "Folders open in Fubako now."
+        }
+        What::Unset => {
+            folders.unset().map_err(anyhow::Error::msg)?;
+            "Folders open in what opened them before."
+        }
+        What::Status if folders.is_set() => "Folders open in Fubako.",
+        What::Status => "Folders do not open in Fubako.",
+    };
+    if what != What::Status {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        runtime.block_on(default::tell_bus());
+    }
+    println!("{said}");
     Ok(())
 }
 

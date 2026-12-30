@@ -11,6 +11,7 @@ pub mod devices;
 pub mod entry;
 pub mod error;
 pub mod fold;
+pub mod icons;
 pub mod jump;
 pub mod list;
 pub mod location;

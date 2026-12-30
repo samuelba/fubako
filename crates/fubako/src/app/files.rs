@@ -4,7 +4,6 @@
 use std::collections::HashSet;
 
 use fubako_core::{Entry, Location};
-use fubako_ui::art::Art;
 use fubako_ui::icon::Icon;
 use fubako_ui::widget::mix;
 use fubako_ui::{Palette, radius, space};
@@ -24,6 +23,7 @@ use iced::{
 use super::columns::{self, Column};
 use super::folder::Folder;
 use super::geometry::{BAR, Geometry, Hit, LINE, NAME_LINES, TEXT};
+use super::icons::Picture;
 use super::label::{Labels, Setting};
 use super::thumbs::Thumb;
 use crate::storage::views::Mode;
@@ -74,6 +74,7 @@ impl<Message> std::fmt::Debug for Files<'_, Message> {
     }
 }
 
+type Icons<'a> = Box<dyn Fn(&Entry, f32) -> Picture + 'a>;
 type Pictures<'a> = Box<dyn Fn(&Entry) -> Option<&'a Thumb> + 'a>;
 type Badges<'a> = Box<dyn Fn(&Entry) -> Option<(Icon, Color)> + 'a>;
 
@@ -90,7 +91,8 @@ pub struct Files<'a, Message> {
     target: Option<Spot>,
     /// The files cut, which show faded.
     cut: &'a HashSet<Location>,
-    art: Box<dyn Fn(&Entry) -> Art + 'a>,
+    /// The icon of a file for this size.
+    icon: Icons<'a>,
     /// The picture of a file, in place of its icon.
     thumb: Pictures<'a>,
     /// What the corner of an icon tells about the file.
@@ -105,7 +107,7 @@ impl<'a, Message> Files<'a, Message> {
         folder: &'a Folder,
         palette: Palette,
         cut: &'a HashSet<Location>,
-        art: impl Fn(&Entry) -> Art + 'a,
+        icon: impl Fn(&Entry, f32) -> Picture + 'a,
         on_event: impl Fn(Event) -> Message + 'a,
     ) -> Self {
         Self {
@@ -116,7 +118,7 @@ impl<'a, Message> Files<'a, Message> {
             drag: false,
             target: None,
             cut,
-            art: Box::new(art),
+            icon: Box::new(icon),
             thumb: Box::new(|_| None),
             badge: Box::new(|_| None),
             scale: 1.0,
@@ -622,8 +624,16 @@ impl<Message> Files<'_, Message> {
         let icon = if let Some(thumb) = (self.thumb)(entry) {
             self.draw_thumb(renderer, thumb, icon, faded)
         } else {
-            let art = (self.art)(entry).handle(scene.geometry.icon);
-            renderer.draw_svg(Svg::new(art).opacity(faded), icon, scene.view);
+            match (self.icon)(entry, scene.geometry.icon) {
+                Picture::Drawn(art) => {
+                    renderer.draw_svg(Svg::new(art).opacity(faded), icon, scene.view);
+                }
+                Picture::Pixels(picture) => {
+                    let place = picture.place(icon, self.scale);
+                    let picture = Image::new(picture.handle).opacity(faded);
+                    renderer.draw_image(picture, place, place);
+                }
+            }
             icon
         };
         self.draw_mark(renderer, entry, icon, scene.view);

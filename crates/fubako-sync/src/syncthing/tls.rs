@@ -40,9 +40,8 @@ pub fn same_fingerprint(a: &str, b: &str) -> bool {
     !a.is_empty() && a == plain(b)
 }
 
-#[allow(deprecated)] // it lacks what the open net needs, and this stays on this computer
 pub(crate) fn config(pin: &str) -> Arc<ClientConfig> {
-    let provider = Arc::new(tokio_rustls::rustls::crypto::ring::default_provider());
+    let provider = Arc::new(tokio_rustls::rustls::crypto::aws_lc_rs::default_provider());
     let verifier = Arc::new(Pinned {
         pin: pin.to_owned(),
         provider: provider.clone(),

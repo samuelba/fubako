@@ -2,8 +2,10 @@
 
 pub mod activation;
 pub mod appearance;
+pub mod default;
 pub mod dialog;
 pub mod launch;
+pub mod service;
 pub mod terminal;
 pub mod transfer;
 pub mod uri_list;

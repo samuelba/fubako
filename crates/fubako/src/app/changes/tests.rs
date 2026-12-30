@@ -23,7 +23,7 @@ fn app(paths: &[&str]) -> (App, TempDir) {
             std::fs::write(at, path).unwrap();
         }
     }
-    let (mut app, _) = App::new(vec![Location::local(folder.path())], Vec::new());
+    let (mut app, _) = App::new(vec![Location::local(folder.path())], &[]);
     refill(&mut app);
     (app, folder)
 }
@@ -32,6 +32,19 @@ fn refill(app: &mut App) {
     let listed = list::list(app.tab().location(), &gio::Cancellable::new());
     app.tab_mut().fill(listed.unwrap());
     let _ = app.name_made();
+}
+
+#[tokio::test]
+async fn files_from_several_folders_are_each_selected_in_theirs() {
+    let (_, folder) = app(&["a/x", "a/other", "b/y"]);
+    let at = |path| Location::local(folder.path().join(path));
+    let files = [at("a/x"), at("b/y")];
+    let (mut app, _) = App::new(vec![at("a"), at("b")], &files);
+    for (tab, name) in ["x", "y"].into_iter().enumerate() {
+        app.show_tab(tab);
+        refill(&mut app);
+        assert_eq!(selected(&app), [name]);
+    }
 }
 
 fn select(app: &mut App, names: &[&str]) {

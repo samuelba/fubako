@@ -32,6 +32,8 @@ pub struct Settings {
     pub thumbnails: bool,
     /// Files show how they are synced.
     pub sync: bool,
+    /// Files have the icons of the desktop's theme in place of Fubako's.
+    pub system_icons: bool,
     pub typing: Typing,
     pub terminal: Terminal,
     /// The kind of archive made last.
@@ -40,6 +42,10 @@ pub struct Settings {
     pub actions: Vec<Action>,
     /// The addresses of the servers used last, without passwords.
     pub servers: Vec<String>,
+    /// Looks for a newer Fubako every day.
+    pub daily_look: bool,
+    /// The release the user does not want to hear of again.
+    pub skipped: Option<String>,
 }
 
 impl Default for Settings {
@@ -55,11 +61,14 @@ impl Default for Settings {
             pane_share: 0.5,
             thumbnails: true,
             sync: true,
+            system_icons: false,
             typing: Typing::default(),
             terminal: Terminal::default(),
             packing: Packing::default(),
             actions: Vec::new(),
             servers: Vec::new(),
+            daily_look: true,
+            skipped: None,
         }
     }
 }
@@ -175,16 +184,38 @@ impl Settings {
             .unwrap_or_default()
     }
 
-    /// Changes the settings here and in the file, where another window may have changed others.
-    pub fn change(&mut self, change: impl Fn(&mut Self)) {
-        change(self);
-        if let Some(path) = paths::config(FILE) {
-            self.change_in(&path, change);
+    /// Takes over what other windows changed. How this one looks right now stays.
+    pub fn refresh(&mut self) {
+        let kept = paths::config(FILE).and_then(|path| store::read(&path));
+        if let Some(kept) = kept {
+            self.take_over(kept);
         }
     }
 
-    fn change_in(&self, path: &Path, change: impl Fn(&mut Self)) {
-        let mut kept = store::read(path).unwrap_or_else(|| self.clone());
+    fn take_over(&mut self, kept: Self) {
+        *self = Self {
+            view: self.view,
+            show_hidden: self.show_hidden,
+            sidebar: self.sidebar,
+            preview: self.preview,
+            preview_width: self.preview_width,
+            pane_share: self.pane_share,
+            ..kept
+        };
+    }
+
+    /// Changes the settings here and in the file, where another window may have changed others.
+    pub fn change(&mut self, change: impl Fn(&mut Self)) {
+        self.change_with(paths::config(FILE).as_deref(), change);
+    }
+
+    fn change_with(&mut self, path: Option<&Path>, change: impl Fn(&mut Self)) {
+        let before = self.clone();
+        change(self);
+        let Some(path) = path else {
+            return;
+        };
+        let mut kept = store::read(path).unwrap_or(before);
         change(&mut kept);
         if let Err(error) = store::save(path, &kept) {
             tracing::warn!(%error, "settings not saved");
@@ -206,11 +237,25 @@ mod tests {
     fn two_windows_change_settings_together() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join(FILE);
-        let window = Settings::default();
-        window.change_in(&path, |settings| settings.sidebar = false);
-        window.change_in(&path, |settings| settings.show_hidden = true);
+        let mut windows = [Settings::default(), Settings::default()];
+        windows[0].change_with(Some(&path), |settings| settings.sidebar = false);
+        windows[1].change_with(Some(&path), |settings| settings.sync = false);
         let kept: Settings = store::read(&path).unwrap();
-        assert!(!kept.sidebar && kept.show_hidden);
+        assert!(!kept.sidebar && !kept.sync);
+        windows[0].take_over(kept.clone());
+        assert_eq!(windows[0], kept);
+        windows[1].take_over(kept);
+        assert!(windows[1].sidebar, "it is still open there");
+    }
+
+    #[test]
+    fn the_first_change_is_kept_once() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(FILE);
+        let mut settings = Settings::default();
+        settings.change_with(Some(&path), |it| it.actions.push(Action::default()));
+        assert_eq!(settings.actions.len(), 1);
+        assert_eq!(store::read::<Settings>(&path).unwrap(), settings);
     }
 
     #[test]

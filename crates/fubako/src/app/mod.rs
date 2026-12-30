@@ -13,6 +13,7 @@ mod folder;
 mod format;
 mod geometry;
 mod glance;
+mod icons;
 mod input;
 mod jobs;
 mod keys;
@@ -27,7 +28,9 @@ mod pointer;
 #[cfg(test)]
 mod preview;
 mod prompt;
+mod release;
 mod search;
+mod settings;
 mod sidebar;
 mod splitter;
 mod style;
@@ -39,10 +42,12 @@ mod typing;
 mod view;
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use std::time::Duration;
 
 use fubako_core::bookmarks::{self, Bookmark};
 use fubako_core::devices::{self, Device as Drive};
+use fubako_core::icons::Icons;
 use fubako_core::ops::{Choice, Remedy};
 use fubako_core::places::Place;
 use fubako_core::templates::Template;
@@ -89,7 +94,7 @@ pub fn run(
 ) -> iced::Result {
     let geometry = WindowSize::load();
     let boot = move || {
-        let (mut app, task) = App::new(locations.clone(), selected.clone());
+        let (mut app, task) = App::new(locations.clone(), &selected);
         app.geometry = geometry;
         app.window = Size::new(geometry.width, geometry.height);
         let raised = token.clone().map_or_else(Task::none, raise);
@@ -97,7 +102,16 @@ pub fn run(
             .and_then(|id| window::run(id, wayland::display))
             .map(Message::Display);
         let thumbs = Thumbs::start().map(Message::Thumbs);
-        (app, Task::batch([task, raised, display, thumbs]))
+        let icons = if app.settings.system_icons {
+            icons::load_theme()
+        } else {
+            Task::none()
+        };
+        let release = Task::done(Message::Release(release::Step::Due));
+        (
+            app,
+            Task::batch([task, raised, display, thumbs, icons, release]),
+        )
     };
     iced::application(boot, App::update, App::view)
         .title(App::title)
@@ -241,6 +255,12 @@ pub enum Message {
     Launched(String, Result<(), String>),
     Thumbs(thumbs::Event),
     Sync(sync::Event),
+    /// The desktop's icon theme, if it has one.
+    Icons(Option<Arc<Icons>>),
+    /// Something about a newer Fubako.
+    Release(release::Step),
+    /// What Fubako is to the desktop now, and what went wrong.
+    DesktopChanged(settings::Standing, Option<String>),
     /// What is in the file the preview turned to with this number.
     Glanced(u64, glance::Content),
     /// The border of the preview is dragged to this place in the window.
@@ -301,6 +321,10 @@ pub struct App {
     home: Location,
     thumbs: Thumbs,
     sync: sync::Sync,
+    icons: Option<icons::Theme>,
+    release: release::Release,
+    /// Whether folders open in Fubako is being changed.
+    changing_desktop: bool,
     glance: Glance,
     /// The pictures of the user's own folders.
     special: HashMap<Location, Art>,
@@ -364,7 +388,7 @@ fn special_folders() -> HashMap<Location, Art> {
 }
 
 impl App {
-    fn new(locations: Vec<Location>, selected: Vec<Location>) -> (Self, Task<Message>) {
+    fn new(locations: Vec<Location>, selected: &[Location]) -> (Self, Task<Message>) {
         let home = Place::Home
             .location()
             .unwrap_or_else(|| Location::local("/"));
@@ -393,6 +417,9 @@ impl App {
             connected: 0,
             thumbs: Thumbs::default(),
             sync: sync::Sync::default(),
+            icons: None,
+            release: release::Release::new(),
+            changing_desktop: false,
             glance: Glance::default(),
             special: special_folders(),
             toast: None,
@@ -430,7 +457,11 @@ impl App {
             .map(|location| app.open_tab_behind(location))
             .collect();
         app.show_tab(0);
-        app.tabs[0].folder.await_files(selected);
+        for tab in &mut app.tabs {
+            let here = Some(tab.location().clone());
+            let files = selected.iter().filter(|file| file.parent() == here);
+            tab.folder.await_files(files.cloned().collect());
+        }
         (app, Task::batch(opened))
     }
 
@@ -486,6 +517,7 @@ impl App {
             Subscription::run(appearance::changes).map(Message::SystemScheme),
             Subscription::run(bookmark_changes).map(Message::Bookmarks),
             Subscription::run(device_changes).map(Message::Devices),
+            iced::time::every(release::OFTEN).map(|_| Message::Release(release::Step::Due)),
             window::resize_events().map(|(id, size)| Message::Resized(id, size)),
             window::close_requests().map(Message::CloseRequested),
             event::listen_with(input::input),
@@ -512,6 +544,12 @@ impl App {
                 Task::none()
             }
             Message::Sync(event) => self.update_sync(event),
+            Message::Icons(icons) => {
+                self.icons = icons.map(icons::Theme::new);
+                Task::none()
+            }
+            Message::Release(step) => self.update_release(step),
+            Message::DesktopChanged(standing, error) => self.desktop_changed(standing, error),
             Message::Glanced(number, content) => {
                 self.glance_found(number, content);
                 Task::none()
@@ -746,6 +784,7 @@ impl App {
             | Command::SwitchPane
             | Command::CopyAcross
             | Command::MoveAcross => return self.tab_command(command),
+            Command::Settings => return self.show_settings(settings::Section::Appearance),
             Command::NewWindow => return self.open_window(&self.tab().location().clone()),
             Command::Quit => {
                 return window::latest().and_then(|id| Task::done(Message::CloseRequested(id)));

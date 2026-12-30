@@ -17,6 +17,7 @@ use iced::widget::operation;
 use iced::{Element, Task};
 
 use super::archives::Secret;
+use super::settings::{self, Panel};
 use super::tab::Way;
 use super::{App, Message};
 use crate::storage::settings::Packing;
@@ -35,6 +36,7 @@ pub enum Prompt {
     Properties(Box<Properties>),
     Rename(Box<Rename>),
     Connect(Connect),
+    Settings(Box<Panel>),
 }
 
 #[derive(Debug, Clone)]
@@ -62,6 +64,7 @@ pub enum Event {
     Address(String),
     /// Strikes a server from the list of those used before.
     Forget(usize),
+    Setting(settings::Edit),
     Submit,
 }
 
@@ -105,7 +108,11 @@ impl App {
                 let target = connect.update(event, &mut self.settings);
                 return self.go_to_server(target);
             }
-            (Prompt::Run(_) | Prompt::Rename(_), _) => {}
+            (Prompt::Settings(_), Event::Setting(edit)) => return self.change_setting(edit),
+            (Prompt::Settings(panel), Event::Submit) if panel.is_editing() => {
+                return self.change_setting(settings::Edit::ActionDone);
+            }
+            (Prompt::Run(_) | Prompt::Rename(_) | Prompt::Settings(_), _) => {}
         }
         Task::none()
     }
@@ -119,7 +126,15 @@ impl App {
     /// A key no field in the prompt has taken.
     pub(super) fn prompt_key(&mut self, key: &Key) -> Task<Message> {
         match key {
-            Key::Named(Named::Escape) => self.prompt = None,
+            Key::Named(Named::Escape) => {
+                let editing = match &mut self.prompt {
+                    Some(Prompt::Settings(panel)) => panel.stop_editing(),
+                    _ => false,
+                };
+                if !editing {
+                    self.prompt = None;
+                }
+            }
             Key::Named(Named::Enter) => return self.prompt_event(self.prompts, Event::Submit),
             Key::Named(Named::ArrowDown | Named::ArrowUp) => {
                 if let Some(Prompt::OpenWith(open)) = &mut self.prompt {
@@ -146,6 +161,9 @@ impl App {
             Prompt::Properties(properties) => properties.view(self, send),
             Prompt::Rename(rename) => rename.view(self.palette, send),
             Prompt::Connect(connect) => connect.view(&self.settings.servers, self.palette, send),
+            Prompt::Settings(panel) => {
+                self.settings_view(panel, move |edit| send(Event::Setting(edit)))
+            }
         }
     }
 

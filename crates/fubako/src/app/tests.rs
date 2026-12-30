@@ -183,7 +183,7 @@ async fn folders_open_here_or_in_tabs() {
 async fn several_tabs_stand_in_the_order_they_were_opened() {
     let order =
         |app: &App| -> Vec<String> { app.tabs.iter().map(|tab| tab.location().label()).collect() };
-    let (mut app, _) = App::new(["/a", "/b", "/c"].map(at).into(), Vec::new());
+    let (mut app, _) = App::new(["/a", "/b", "/c"].map(at).into(), &[]);
     assert_eq!(order(&app), ["a", "b", "c"]);
     for path in ["/x", "/y"] {
         let _ = app.update(Message::OpenTab(at(path)));
