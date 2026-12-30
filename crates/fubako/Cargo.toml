@@ -19,12 +19,17 @@ fubako-sync.workspace = true
 fubako-ui.workspace = true
 fubako-update.workspace = true
 futures.workspace = true
+gio.workspace = true
+glib.workspace = true
 iced.workspace = true
+jiff.workspace = true
+ron.workspace = true
 rustix.workspace = true
 serde.workspace = true
 tokio = { workspace = true, features = ["signal"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
+unicode-segmentation.workspace = true
 wayland-backend = { version = "0.3", features = ["client_system"] }
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", default-features = false, features = ["client", "staging"] }

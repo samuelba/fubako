@@ -18,7 +18,7 @@ const SMALL_ICON: f32 = 14.0;
 pub fn floating(palette: Palette) -> impl Fn(&iced::Theme) -> container::Style {
     move |_| container::Style {
         text_color: Some(palette.text),
-        background: Some(Background::Color(palette.surface[0].scale_alpha(0.96))),
+        background: Some(Background::Color(palette.surface[0])),
         border: Border {
             color: palette.border,
             width: 1.0,
@@ -75,7 +75,7 @@ fn square_button<'a, Message: Clone + 'a>(
     icon_side: f32,
 ) -> Element<'a, Message> {
     let tint = match (active, &on_press) {
-        (true, _) => palette.on_accent,
+        (true, _) => palette.accent,
         (false, Some(_)) => palette.text,
         (false, None) => mix(palette.background, palette.muted, 0.5),
     };
@@ -88,7 +88,7 @@ fn square_button<'a, Message: Clone + 'a>(
         .height(side)
         .padding(0)
         .on_press_maybe(on_press)
-        .style(ghost(palette, active.then_some(palette.accent)));
+        .style(ghost(palette, active.then_some(palette.surface[2])));
     hint(control.into(), label, palette)
 }
 
@@ -304,6 +304,22 @@ pub fn hint<'a, Message: 'a>(
     .into()
 }
 
+/// `color` with an opacity that differs, too little to see, from one `text` to the next.
+///
+/// iced's software renderer takes two texts of the same size, place and color for the same and
+/// does not draw the new one, so "8 items" would stay when there are 9.
+pub fn distinct(color: Color, text: &str) -> Color {
+    use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+    let mut hasher = DefaultHasher::new();
+    text.hash(&mut hasher);
+    let [low, high, ..] = hasher.finish().to_le_bytes();
+    let step = f32::from(u16::from_le_bytes([low, high])) * f32::EPSILON / 2.0;
+    Color {
+        a: color.a * (1.0 - step),
+        ..color
+    }
+}
+
 /// `a` moved `amount` of the way towards `b`.
 pub fn mix(a: Color, b: Color, amount: f32) -> Color {
     Color {
@@ -317,6 +333,15 @@ pub fn mix(a: Color, b: Color, amount: f32) -> Color {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn texts_differ_in_a_color_that_looks_the_same() {
+        let color = Color::WHITE;
+        let (eight, nine) = (distinct(color, "8 items"), distinct(color, "9 items"));
+        assert_ne!(eight, nine);
+        assert_eq!(eight, distinct(color, "8 items"));
+        assert!(1.0 - eight.a < 1.0 / 255.0);
+    }
 
     #[test]
     fn ghosts_show_only_when_hovered_pressed_or_selected() {

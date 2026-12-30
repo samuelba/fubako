@@ -39,6 +39,7 @@ icons! {
     Close => "x",
     Done => "check",
     Plus => "plus",
+    Minus => "minus",
     Edit => "pencil",
     Grid => "layout-grid",
     List => "list",
@@ -101,11 +102,38 @@ icons! {
     Tag => "tag",
     Keyboard => "keyboard",
     Sort => "arrow-up-down",
+    Code => "code",
+    Notes => "eighth-notes",
+    Table => "table",
+    Slides => "presentation",
+    Type => "type",
+    Book => "book-open",
+    Key => "key-round",
+    Database => "database",
+    Binary => "binary",
+    Contact => "contact-round",
+    Calendar => "calendar",
+    Mail => "mail",
+    Cog => "cog",
+    Package => "package",
+    Text => "text-align-start",
+    Model => "box",
 }
 
 impl Icon {
     pub fn handle(self) -> svg::Handle {
         svg::Handle::from_memory(self.bytes())
+    }
+
+    /// The drawing without its `<svg>` tag, on a 24 × 24 grid, to be part of another picture.
+    pub(crate) fn drawing(self) -> &'static str {
+        let text = std::str::from_utf8(self.bytes()).unwrap_or_default();
+        let start = text.find("<svg").and_then(|tag| {
+            let end = text[tag..].find('>')?;
+            Some(tag + end + 1)
+        });
+        let drawing = start.and_then(|start| text.get(start..text.rfind("</svg>")?));
+        drawing.unwrap_or_default()
     }
 }
 
@@ -118,6 +146,7 @@ mod tests {
         for icon in Icon::ALL {
             let text = std::str::from_utf8(icon.bytes()).unwrap();
             assert!(text.contains("<svg"), "{icon:?}");
+            assert!(icon.drawing().starts_with('<'), "{icon:?}");
             let _ = icon.handle();
         }
     }

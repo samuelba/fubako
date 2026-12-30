@@ -1,0 +1,680 @@
+//! The view of a folder's files. It draws only what is in sight, so a folder of any size scrolls
+//! alike, and tells what the pointer does; [`Folder`] decides what that means.
+
+use fubako_core::Entry;
+use fubako_ui::art::Art;
+use fubako_ui::icon::Icon;
+use fubako_ui::widget::mix;
+use fubako_ui::{Palette, radius};
+use iced::advanced::mouse::{Click, click};
+use iced::advanced::svg::{Renderer as _, Svg};
+use iced::advanced::text::Alignment;
+use iced::advanced::widget::{Tree, tree};
+use iced::advanced::{Clipboard, Layout, Renderer as _, Shell, Widget, layout, renderer};
+use iced::keyboard::{self, Modifiers};
+use iced::mouse::{self, Button};
+use iced::{
+    Background, Border, Color, Element, Event as Input, Length, Point, Rectangle, Renderer, Size,
+    Theme, Vector, window,
+};
+
+use super::columns::{self, Column};
+use super::folder::Folder;
+use super::geometry::{BAR, Geometry, Hit, LINE, NAME_LINES, TEXT};
+use super::label::{Labels, Setting};
+use crate::storage::views::Mode;
+
+/// How far the pointer moves before a press is a drag.
+const DRAG_START: f32 = 6.0;
+/// The pixels a line of the wheel scrolls.
+const WHEEL: f32 = 60.0;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Event {
+    /// The view has this much room.
+    Resized(Size),
+    Scrolled(f32),
+    Pressed(Option<usize>, Modifiers),
+    /// Pressed and let go again without dragging.
+    Clicked(Option<usize>, Modifiers),
+    Opened(usize),
+    MiddleClicked(usize),
+    /// The context menu is wanted for a file or the folder, at a point of the window.
+    Menu(Option<usize>, Point),
+    /// A file is being dragged.
+    Dragged(usize),
+    BandStarted(Modifiers),
+    BandStretched(Rectangle),
+    BandEnded,
+    /// Larger or smaller icons.
+    Zoomed(isize),
+}
+
+impl<Message> std::fmt::Debug for Files<'_, Message> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Files")
+            .field("location", &self.folder.location)
+            .finish_non_exhaustive()
+    }
+}
+
+pub struct Files<'a, Message> {
+    folder: &'a Folder,
+    palette: Palette,
+    /// The keyboard goes here, so its place is marked.
+    focused: bool,
+    /// The folder a drag would drop into.
+    target: Option<usize>,
+    art: Box<dyn Fn(&Entry) -> Art + 'a>,
+    on_event: Box<dyn Fn(Event) -> Message + 'a>,
+}
+
+impl<'a, Message> Files<'a, Message> {
+    pub fn new(
+        folder: &'a Folder,
+        palette: Palette,
+        art: impl Fn(&Entry) -> Art + 'a,
+        on_event: impl Fn(Event) -> Message + 'a,
+    ) -> Self {
+        Self {
+            folder,
+            palette,
+            focused: true,
+            target: None,
+            art: Box::new(art),
+            on_event: Box::new(on_event),
+        }
+    }
+
+    pub fn focused(self, focused: bool) -> Self {
+        Self { focused, ..self }
+    }
+
+    pub fn target(self, target: Option<usize>) -> Self {
+        Self { target, ..self }
+    }
+}
+
+/// What the pressed left button is doing.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Press {
+    /// Nothing yet: it went down on this, at this point of the window.
+    Down(Option<Hit>, Point),
+    /// Stretching a rubber band from this point of the folder.
+    Band(Point),
+    /// Moving the scrollbar, held this far below its top.
+    Bar(f32),
+}
+
+#[derive(Default)]
+struct State {
+    labels: Labels,
+    modifiers: Modifiers,
+    press: Option<Press>,
+    last_click: Option<Click>,
+    /// The band as last told.
+    band: Option<Rectangle>,
+}
+
+/// What drawing the files takes besides the files.
+struct Scene<'a> {
+    labels: &'a Labels,
+    geometry: Geometry,
+    columns: Vec<(Column, f32)>,
+    /// The place of the view in the window.
+    view: Rectangle,
+    /// From places in the folder to those in the window.
+    shift: Vector,
+}
+
+fn name_end(columns: &[(Column, f32)]) -> f32 {
+    columns.first().map_or(0.0, |(_, width)| *width)
+}
+
+/// The scrollbar's handle within the view, if there is anything to scroll.
+fn handle(geometry: &Geometry, bounds: Rectangle, scroll: f32) -> Option<Rectangle> {
+    let furthest = geometry.furthest();
+    if furthest <= 0.0 {
+        return None;
+    }
+    let height = (bounds.height * bounds.height / geometry.height()).max(32.0);
+    let height = height.min(bounds.height);
+    Some(Rectangle {
+        x: bounds.x + bounds.width - BAR + 3.0,
+        y: bounds.y + (bounds.height - height) * scroll / furthest,
+        width: BAR - 6.0,
+        height,
+    })
+}
+
+fn band(from: Point, to: Point) -> Rectangle {
+    Rectangle {
+        x: from.x.min(to.x),
+        y: from.y.min(to.y),
+        width: (from.x - to.x).abs(),
+        height: (from.y - to.y).abs(),
+    }
+}
+
+impl<Message> Files<'_, Message> {
+    fn columns(&self, width: f32) -> Vec<(Column, f32)> {
+        columns::fitting(width, self.folder.location.is_trash())
+    }
+
+    /// The file under `pointer`, a point of the window.
+    fn hit(&self, geometry: &Geometry, bounds: Rectangle, pointer: Point) -> Option<Hit> {
+        let point = self.inside(bounds, pointer);
+        geometry.at(point, name_end(&self.columns(bounds.width)))
+    }
+
+    /// A point of the window as one of the folder.
+    fn inside(&self, bounds: Rectangle, pointer: Point) -> Point {
+        Point::new(
+            pointer.x - bounds.x,
+            pointer.y - bounds.y + self.folder.scroll,
+        )
+    }
+
+    fn tell(&self, shell: &mut Shell<'_, Message>, event: Event) {
+        shell.publish((self.on_event)(event));
+    }
+
+    fn press(
+        &self,
+        state: &mut State,
+        shell: &mut Shell<'_, Message>,
+        bounds: Rectangle,
+        pointer: Point,
+    ) {
+        let geometry = self.folder.geometry();
+        if pointer.x > bounds.x + bounds.width - BAR
+            && let Some(handle) = handle(&geometry, bounds, self.folder.scroll)
+        {
+            let below = pointer.y - handle.y;
+            let held = if (0.0..=handle.height).contains(&below) {
+                below
+            } else {
+                handle.height / 2.0
+            };
+            state.press = Some(Press::Bar(held));
+            self.move_bar(shell, &geometry, bounds, pointer, held);
+            return;
+        }
+        let hit = self.hit(&geometry, bounds, pointer);
+        let click = Click::new(pointer, Button::Left, state.last_click);
+        state.last_click = Some(click);
+        state.press = Some(Press::Down(hit, pointer));
+        let plain = !state.modifiers.command() && !state.modifiers.shift();
+        match hit {
+            Some(hit) if click.kind() == click::Kind::Double && plain => {
+                state.press = None;
+                self.tell(shell, Event::Opened(hit.position));
+            }
+            _ => {
+                let position = hit.map(|hit| hit.position);
+                self.tell(shell, Event::Pressed(position, state.modifiers));
+            }
+        }
+    }
+
+    fn drag(
+        &self,
+        state: &mut State,
+        shell: &mut Shell<'_, Message>,
+        bounds: Rectangle,
+        pointer: Point,
+    ) {
+        match state.press {
+            Some(Press::Down(hit, from)) if from.distance(pointer) >= DRAG_START => match hit {
+                Some(hit) if hit.solid => {
+                    // The compositor has the pointer from here on, and tells of no release.
+                    state.press = None;
+                    state.last_click = None;
+                    self.tell(shell, Event::Dragged(hit.position));
+                }
+                _ => {
+                    state.press = Some(Press::Band(self.inside(bounds, from)));
+                    state.last_click = None;
+                    self.tell(shell, Event::BandStarted(state.modifiers));
+                    self.stretch(state, shell, bounds, pointer);
+                }
+            },
+            Some(Press::Band(_)) => self.stretch(state, shell, bounds, pointer),
+            Some(Press::Bar(held)) => {
+                self.move_bar(shell, &self.folder.geometry(), bounds, pointer, held);
+            }
+            _ => {}
+        }
+    }
+
+    fn stretch(
+        &self,
+        state: &mut State,
+        shell: &mut Shell<'_, Message>,
+        bounds: Rectangle,
+        pointer: Point,
+    ) {
+        let Some(Press::Band(from)) = state.press else {
+            return;
+        };
+        let area = band(from, self.inside(bounds, pointer));
+        if state.band != Some(area) {
+            state.band = Some(area);
+            self.tell(shell, Event::BandStretched(area));
+        }
+        let above = (bounds.y - pointer.y).max(0.0);
+        let below = (pointer.y - bounds.y - bounds.height).max(0.0);
+        let speed = (below - above) / 4.0;
+        let scroll = (self.folder.scroll + speed).clamp(0.0, self.folder.geometry().furthest());
+        if speed != 0.0 && (scroll - self.folder.scroll).abs() > f32::EPSILON {
+            self.tell(shell, Event::Scrolled(scroll));
+            shell.request_redraw();
+        }
+    }
+
+    fn move_bar(
+        &self,
+        shell: &mut Shell<'_, Message>,
+        geometry: &Geometry,
+        bounds: Rectangle,
+        pointer: Point,
+        held: f32,
+    ) {
+        let Some(handle) = handle(geometry, bounds, 0.0) else {
+            return;
+        };
+        let room = (bounds.height - handle.height).max(1.0);
+        let share = ((pointer.y - held - bounds.y) / room).clamp(0.0, 1.0);
+        self.tell(shell, Event::Scrolled(share * geometry.furthest()));
+    }
+
+    fn draw_file(
+        &self,
+        renderer: &mut Renderer,
+        scene: &Scene<'_>,
+        position: usize,
+        hovered: bool,
+    ) {
+        let geometry = &scene.geometry;
+        let palette = self.palette;
+        let entry = self.folder.entry(position);
+        let list = self.folder.view.mode == Mode::List;
+        let cell = geometry.cell(position) + scene.shift;
+        self.draw_ground(renderer, cell, position, hovered);
+
+        self.draw_icon(renderer, scene, entry, position);
+        let color = if entry.hidden {
+            mix(palette.background, palette.text, 0.7)
+        } else {
+            palette.text
+        };
+        let name = geometry.name_place(position, name_end(&scene.columns)) + scene.shift;
+        let setting = Setting {
+            size: TEXT,
+            align: if list {
+                Alignment::Left
+            } else {
+                Alignment::Center
+            },
+            lines: if list { 1 } else { NAME_LINES },
+        };
+        let (labels, view) = (scene.labels, scene.view);
+        labels.draw(renderer, &entry.name, setting, name, color, view);
+        if list {
+            self.draw_details(renderer, scene, entry, cell);
+        }
+    }
+
+    /// The color and outline a file stands on.
+    fn draw_ground(
+        &self,
+        renderer: &mut Renderer,
+        cell: Rectangle,
+        position: usize,
+        hovered: bool,
+    ) {
+        let palette = self.palette;
+        let selected = self.folder.is_selected(position);
+        let target = self.target == Some(position);
+        let list = self.folder.view.mode == Mode::List;
+        let fill = match (target, selected, hovered) {
+            (true, _, _) => palette.accent.scale_alpha(0.30),
+            (_, true, true) => palette.accent.scale_alpha(0.26),
+            (_, true, false) => palette.accent.scale_alpha(0.20),
+            (_, _, true) => palette.text.scale_alpha(0.06),
+            _ if list && position % 2 == 1 => palette.text.scale_alpha(0.022),
+            _ => Color::TRANSPARENT,
+        };
+        let line = if target {
+            palette.accent
+        } else if self.focused && self.folder.is_cursor(position) {
+            palette.accent.scale_alpha(0.55)
+        } else {
+            Color::TRANSPARENT
+        };
+        if fill == Color::TRANSPARENT && line == Color::TRANSPARENT {
+            return;
+        }
+        let border = Border {
+            color: line,
+            width: if line == Color::TRANSPARENT { 0.0 } else { 1.0 },
+            radius: radius::CONTROL.into(),
+        };
+        fill_quad(renderer, cell, border, fill);
+    }
+
+    /// The mark of a link on its icon.
+    fn draw_mark(&self, renderer: &mut Renderer, entry: &Entry, icon: Rectangle, view: Rectangle) {
+        let Some(link) = &entry.link else {
+            return;
+        };
+        let palette = self.palette;
+        let side = (icon.width * 0.34).clamp(9.0, 28.0);
+        let corner = Point::new(icon.x + icon.width - side, icon.y + icon.height - side);
+        let place = Rectangle::new(corner, Size::new(side, side));
+        fill_quad(renderer, place, round(), palette.surface[0]);
+        let (mark, color) = if link.broken {
+            (Icon::Close, palette.danger)
+        } else {
+            (Icon::Link, palette.text)
+        };
+        let mark = Svg::new(mark.handle()).color(color);
+        renderer.draw_svg(mark, place.shrink(side * 0.2), view);
+    }
+
+    fn draw_details(
+        &self,
+        renderer: &mut Renderer,
+        scene: &Scene<'_>,
+        entry: &Entry,
+        cell: Rectangle,
+    ) {
+        let setting = Setting {
+            size: 12.0,
+            align: Alignment::Left,
+            lines: 1,
+        };
+        let color = self.palette.muted;
+        let mut x = cell.x;
+        for (column, width) in &scene.columns {
+            if *column != Column::Name {
+                let place = Rectangle {
+                    x: x + 8.0,
+                    width: width - 16.0,
+                    ..cell
+                };
+                let value = column.value(entry);
+                let (labels, view) = (scene.labels, scene.view);
+                labels.draw(renderer, &value, setting, place, color, view);
+            }
+            x += width;
+        }
+    }
+
+    /// A file of the grid again with its whole name, over its neighbours, if the name was
+    /// shortened.
+    fn draw_whole(&self, renderer: &mut Renderer, scene: &Scene<'_>, position: usize) {
+        const MOST_LINES: usize = 8;
+        let entry = self.folder.entry(position);
+        let place = scene.geometry.name_place(position, 0.0) + scene.shift;
+        let palette = self.palette;
+        let draw = |renderer: &mut Renderer, lines, color| {
+            let setting = Setting {
+                size: TEXT,
+                align: Alignment::Center,
+                lines,
+            };
+            let (labels, view) = (scene.labels, scene.view);
+            labels.draw(renderer, &entry.name, setting, place, color, view)
+        };
+        let (_, shortened) = draw(renderer, NAME_LINES, Color::TRANSPARENT);
+        if !shortened {
+            return;
+        }
+        renderer.with_layer(scene.view, |renderer| {
+            let (height, _) = draw(renderer, MOST_LINES, Color::TRANSPARENT);
+            let cell = scene.geometry.cell(position) + scene.shift;
+            let bounds = Rectangle {
+                height: place.y + height + 6.0 - cell.y,
+                ..cell
+            };
+            let ground = if self.folder.is_selected(position) {
+                mix(palette.background, palette.accent, 0.22)
+            } else {
+                palette.surface[1]
+            };
+            let border = Border {
+                radius: radius::CONTROL.into(),
+                color: if self.focused && self.folder.is_cursor(position) {
+                    palette.accent.scale_alpha(0.55)
+                } else {
+                    palette.border
+                },
+                width: 1.0,
+            };
+            fill_quad(renderer, bounds, border, ground);
+            self.draw_icon(renderer, scene, entry, position);
+            draw(renderer, MOST_LINES, palette.text);
+        });
+    }
+
+    fn draw_icon(
+        &self,
+        renderer: &mut Renderer,
+        scene: &Scene<'_>,
+        entry: &Entry,
+        position: usize,
+    ) {
+        let icon = scene.geometry.icon_place(position) + scene.shift;
+        let faded = if entry.hidden { 0.55 } else { 1.0_f32 };
+        let art = (self.art)(entry).handle(scene.geometry.icon);
+        renderer.draw_svg(Svg::new(art).opacity(faded), icon, scene.view);
+        self.draw_mark(renderer, entry, icon, scene.view);
+    }
+
+    /// The rubber band and the scrollbar.
+    fn draw_over(
+        &self,
+        renderer: &mut Renderer,
+        scene: &Scene<'_>,
+        state: &State,
+        cursor: mouse::Cursor,
+    ) {
+        let (palette, view) = (self.palette, scene.view);
+        renderer.with_layer(view, |renderer| {
+            if let (Some(Press::Band(_)), Some(area)) = (state.press, state.band) {
+                let border = Border {
+                    color: palette.accent.scale_alpha(0.8),
+                    width: 1.0,
+                    radius: 3.0.into(),
+                };
+                let fill = palette.accent.scale_alpha(0.14);
+                fill_quad(renderer, area + scene.shift, border, fill);
+            }
+            if let Some(handle) = handle(&scene.geometry, view, self.folder.scroll) {
+                let held = matches!(state.press, Some(Press::Bar(_)));
+                let near = cursor.position_over(view);
+                let near = near.is_some_and(|at| at.x > view.x + view.width - BAR);
+                let strength = if held || near { 0.55 } else { 0.28 };
+                fill_quad(
+                    renderer,
+                    handle,
+                    round(),
+                    palette.muted.scale_alpha(strength),
+                );
+            }
+        });
+    }
+}
+
+fn round() -> Border {
+    Border {
+        radius: radius::PILL.into(),
+        ..Border::default()
+    }
+}
+
+fn fill_quad(renderer: &mut Renderer, bounds: Rectangle, border: Border, color: Color) {
+    let quad = renderer::Quad {
+        bounds,
+        border,
+        ..renderer::Quad::default()
+    };
+    renderer.fill_quad(quad, Background::Color(color));
+}
+
+impl<Message> Widget<Message, Theme, Renderer> for Files<'_, Message> {
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<State>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(State::default())
+    }
+
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Fill, Length::Fill)
+    }
+
+    fn layout(&mut self, _: &mut Tree, _: &Renderer, limits: &layout::Limits) -> layout::Node {
+        layout::Node::new(limits.max())
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Input,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        _renderer: &Renderer,
+        _clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        _viewport: &Rectangle,
+    ) {
+        let state = tree.state.downcast_mut::<State>();
+        let bounds = layout.bounds();
+        let over = cursor.position_over(bounds);
+        match event {
+            Input::Window(window::Event::RedrawRequested(_)) => {
+                if self.folder.size != bounds.size() {
+                    self.tell(shell, Event::Resized(bounds.size()));
+                }
+                if let (Some(Press::Band(_)), Some(at)) = (state.press, cursor.position()) {
+                    self.stretch(state, shell, bounds, at);
+                }
+            }
+            Input::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
+                state.modifiers = *modifiers;
+            }
+            Input::Mouse(mouse::Event::ButtonPressed(button)) => {
+                let Some(at) = over else {
+                    return;
+                };
+                let hit = self.hit(&self.folder.geometry(), bounds, at);
+                let position = hit.map(|hit| hit.position);
+                match (button, position) {
+                    (Button::Left, _) => self.press(state, shell, bounds, at),
+                    (Button::Right, _) => self.tell(shell, Event::Menu(position, at)),
+                    (Button::Middle, Some(position)) => {
+                        self.tell(shell, Event::MiddleClicked(position));
+                    }
+                    _ => return,
+                }
+                shell.capture_event();
+            }
+            Input::Mouse(mouse::Event::CursorMoved { .. }) => {
+                if let Some(at) = cursor.position() {
+                    self.drag(state, shell, bounds, at);
+                }
+                if state.press.is_some() || over.is_some() {
+                    shell.request_redraw();
+                }
+            }
+            Input::Mouse(mouse::Event::ButtonReleased(Button::Left)) => {
+                match state.press.take() {
+                    Some(Press::Down(hit, _)) => {
+                        let position = hit.map(|hit| hit.position);
+                        self.tell(shell, Event::Clicked(position, state.modifiers));
+                    }
+                    Some(Press::Band(_)) => self.tell(shell, Event::BandEnded),
+                    Some(Press::Bar(_)) => shell.request_redraw(),
+                    None => {}
+                }
+                state.band = None;
+            }
+            Input::Mouse(mouse::Event::CursorLeft) => shell.request_redraw(),
+            Input::Mouse(mouse::Event::WheelScrolled { delta }) if over.is_some() => {
+                let y = match delta {
+                    mouse::ScrollDelta::Lines { y, .. } => y * WHEEL,
+                    mouse::ScrollDelta::Pixels { y, .. } => *y,
+                };
+                if state.modifiers.command() {
+                    if y != 0.0 {
+                        self.tell(shell, Event::Zoomed(if y > 0.0 { 1 } else { -1 }));
+                    }
+                } else {
+                    let furthest = self.folder.geometry().furthest();
+                    let scroll = (self.folder.scroll - y).clamp(0.0, furthest);
+                    self.tell(shell, Event::Scrolled(scroll));
+                }
+                shell.capture_event();
+            }
+            _ => {}
+        }
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        _theme: &Theme,
+        _style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        let state = tree.state.downcast_ref::<State>();
+        let view = layout.bounds();
+        let Some(clip) = view.intersection(viewport) else {
+            return;
+        };
+        state.labels.next_frame();
+        let scene = Scene {
+            labels: &state.labels,
+            geometry: self.folder.geometry(),
+            columns: self.columns(view.width),
+            view,
+            shift: Vector::new(view.x, view.y - self.folder.scroll),
+        };
+        let hovered = cursor
+            .position_over(view)
+            .filter(|_| state.press.is_none())
+            .and_then(|at| self.hit(&scene.geometry, view, at))
+            .map(|hit| hit.position);
+        let visible = scene.geometry.visible(self.folder.scroll);
+        renderer.with_layer(clip, |renderer| {
+            for position in visible.clone() {
+                self.draw_file(renderer, &scene, position, hovered == Some(position));
+            }
+        });
+        if self.folder.view.mode == Mode::Grid {
+            let only = self.folder.selected_count() == 1;
+            let current = self.folder.cursor().filter(|_| only);
+            for position in [current, hovered].into_iter().flatten() {
+                if visible.contains(&position) {
+                    self.draw_whole(renderer, &scene, position);
+                }
+            }
+        }
+        self.draw_over(renderer, &scene, state, cursor);
+    }
+}
+
+impl<'a, Message: 'a> From<Files<'a, Message>> for Element<'a, Message> {
+    fn from(files: Files<'a, Message>) -> Self {
+        Element::new(files)
+    }
+}
+
+/// The height of the list's header.
+pub const HEADER: f32 = LINE + 13.0;

@@ -25,6 +25,7 @@ glib = "0.22"
 iced = { version = "0.14", default-features = false, features = ["wgpu", "tiny-skia", "tokio", "canvas", "svg", "image-without-codecs", "advanced", "wayland", "x11", "web-colors"] }
 jiff = { version = "0.2", features = ["serde"] }
 percent-encoding = "2"
+ron = "0.12"
 rustix = { version = "1", features = ["event", "fs", "pipe", "process"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -33,6 +34,7 @@ thiserror = "2"
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "time", "net", "sync", "io-util"] }
 tokio-util = "0.7"
 tracing = "0.1"
+unicode-segmentation = "1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [workspace.lints.rust]
@@ -49,6 +51,15 @@ missing_errors_doc = "allow"
 missing_panics_doc = "allow"
 assert_is_empty = "allow"
 manual_assert_eq = "allow"
+
+# Backtraces keep their lines; the rest of the debug information takes gigabytes.
+[profile.dev]
+debug = "line-tables-only"
+
+# Text and pictures are drawn by dependencies, too slowly to use without this.
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
 
 [profile.release]
 lto = "thin"

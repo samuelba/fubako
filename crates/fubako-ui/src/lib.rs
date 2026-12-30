@@ -1,6 +1,7 @@
 //! Fubako's design language: a calm, flat dark or light surface with one vermilion accent and a
 //! warm firefly glow, on a 4 px grid with soft radii.
 
+pub mod art;
 pub mod icon;
 pub mod widget;
 

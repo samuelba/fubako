@@ -109,6 +109,8 @@ gsettings set org.gnome.shell disable-user-extensions false
 gsettings set org.gnome.shell welcome-dialog-last-shown-version '999'
 gsettings set org.gnome.shell enabled-extensions "['$devtools']"
 gsettings set org.gnome.desktop.interface enable-animations false
+# The pointer starts in the corner that would open the overview.
+gsettings set org.gnome.desktop.interface enable-hot-corners false
 
 gnome-shell --headless --virtual-monitor 1280x800 --wayland --no-x11 \
     --wayland-display wayland-fubako >"$dev/shell.log" 2>&1 &
@@ -121,5 +123,11 @@ for _ in $(seq 60); do
     sleep 0.25
 done
 [[ -n "$ready" ]] || { tail -20 "$dev/shell.log" >&2; echo "GNOME Shell did not start" >&2; exit 1; }
+# The session may still begin with the overview, which would take the keyboard.
+for _ in $(seq 20); do
+    sleep 0.25
+    answer="$(gnome-js 'Main.overview.hide(); !Main.overview.visible && !Main.overview.animationInProgress')"
+    if [[ "$answer" == *"'true'"* ]]; then break; fi
+done
 export WAYLAND_DISPLAY=wayland-fubako
 "$@"
