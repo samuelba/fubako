@@ -145,7 +145,9 @@ fn entry(
             palette.muted.scale_alpha(0.4),
         )
     };
+    let program = entry.program.as_ref();
     let icon: Element<'_, Message> = match entry.icon {
+        _ if let Some(program) = program => program.picture(ICON + 1.0, palette),
         Some(Icon::Done) => style::icon(Icon::Done, ICON, palette.accent),
         Some(icon) => style::icon(icon, ICON, tone),
         None => gap().width(ICON).into(),

@@ -1,9 +1,10 @@
 use std::ffi::OsString;
 
 use clap::Parser as _;
+use fubako::chooser;
 use fubako::cli::{Cli, Request, What};
 use fubako::desktop::default::{self, Folders};
-use fubako::desktop::{activation, service};
+use fubako::desktop::{activation, portal, service};
 use fubako_core::{Location, thumbs};
 
 fn main() -> anyhow::Result<()> {
@@ -21,6 +22,14 @@ fn main() -> anyhow::Result<()> {
     }
     if let Some(Request::Default { what }) = cli.request {
         return folders(what);
+    }
+    if cli.portal {
+        return portal::run();
+    }
+    if cli.choose {
+        let ask = chooser::read()?;
+        fubako::app::choose(ask, activation::from_env())?;
+        return Ok(());
     }
     let current = std::env::current_dir().map_or_else(|_| Location::local("/"), Location::local);
     let opening = cli.opening(&current);
@@ -40,7 +49,11 @@ fn folders(what: What) -> anyhow::Result<()> {
             "Folders open in Fubako now."
         }
         What::Unset => {
+            let had_dialogs = folders.has_dialogs();
             folders.unset().map_err(anyhow::Error::msg)?;
+            if had_dialogs {
+                default::restart_portal();
+            }
             "Folders open in what opened them before."
         }
         What::Status if folders.is_set() => "Folders open in Fubako.",

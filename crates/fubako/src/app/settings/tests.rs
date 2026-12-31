@@ -29,8 +29,8 @@ async fn what_is_chosen_counts_at_once() {
     edit(&mut app, Edit::Hidden(true));
     assert_eq!(app.tab().folder.len(), shown + 1);
     edit(&mut app, Edit::Sync(false));
-    edit(&mut app, Edit::Typing(Typing::Filter));
-    assert!(!app.settings.sync && app.settings.typing == Typing::Filter);
+    edit(&mut app, Edit::Typing(Typing::Jump));
+    assert!(!app.settings.sync && app.settings.typing == Typing::Jump);
 }
 
 #[tokio::test]
@@ -100,6 +100,7 @@ async fn the_desktop_is_asked_one_thing_at_a_time() {
         installed: true,
         default: false,
         cosmic: Some(false),
+        dialogs: false,
     };
     edit(&mut app, Edit::Stands(standing, None));
     edit(&mut app, Edit::Default(true));

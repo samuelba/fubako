@@ -9,12 +9,14 @@ use super::{Does, Entry, Event, Item, Level, Menu, Then};
 use crate::app::Message;
 use crate::app::folder::tests::entry;
 use crate::app::keys::Command;
+use crate::app::programs::Program;
 use crate::storage::settings::{Action, For};
 use crate::storage::views::View;
 
 fn item(label: &str, does: Does) -> Item {
     Item::Entry(Entry {
         icon: Some(Icon::File),
+        program: None,
         label: label.to_owned(),
         keys: "",
         does,
@@ -255,11 +257,7 @@ fn programs_arrive_while_the_menu_is_open() {
     let file = entry(&here, "a.txt");
     let items = contents::for_files(&[&file], &facts(&here, &[]));
     let mut menu = Menu::new(Point::ORIGIN, items);
-    let editor = fubako_core::apps::App {
-        id: "editor.desktop".to_owned(),
-        name: "Editor".to_owned(),
-        icon: None,
-    };
+    let editor = Program::named("editor");
     let programs = contents::programs(&[editor], &[file.location]);
     menu.fill(contents::OPEN_WITH, programs);
     let _ = menu.key(&Key::Character("o".into()));

@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use fubako_core::apps::{self, App as Program};
+use fubako_core::apps;
 use fubako_core::ops::Request;
 use fubako_core::templates::{self, Template};
 use fubako_core::{Entry, Error, Location, bookmarks, list, mount};
@@ -15,11 +15,12 @@ use super::changes::Confirm;
 use super::jobs::{Purpose, Work};
 use super::keys::Command;
 use super::menu::contents::{self, Facts, Root};
-use super::menu::{self, Menu, Then};
+use super::menu::{self, Item, Menu, Then};
+use super::programs::{self, Program};
 use super::prompt::{self, Prompt, compress, open_with, properties::Properties};
 use super::tab::Way;
 use super::{App, Message};
-use crate::desktop::dialog;
+use crate::chooser::{Ask, What};
 use crate::desktop::terminal::{self, Words};
 use crate::work;
 
@@ -62,13 +63,7 @@ impl App {
             Message::PasswordShown(id, shown) => self.password_shown(id, shown),
             Message::PasswordDone(id) => self.password_done(id),
             Message::Bookmark(location) => return self.toggle_bookmark(&location),
-            Message::Reveal(file) => {
-                if let Some(folder) = file.parent() {
-                    let task = self.go(folder, Way::To);
-                    self.tab_mut().folder.await_files(vec![file]);
-                    return task;
-                }
-            }
+            Message::Reveal(file) => return self.reveal(vec![file]),
             Message::PasteInto(folder) => return self.paste(folder),
             Message::NewFile(template) => return self.new_file(template),
             Message::Act(index) => return self.run_action(index),
@@ -96,6 +91,16 @@ impl App {
             message => return self.update_launches(message),
         }
         Task::none()
+    }
+
+    /// Shows `files` in the folder the first is in.
+    pub(super) fn reveal(&mut self, files: Vec<Location>) -> Task<Message> {
+        let Some(folder) = files.first().and_then(Location::parent) else {
+            return Task::none();
+        };
+        let task = self.go(folder, Way::To);
+        self.tab_mut().folder.await_files(files);
+        task
     }
 
     fn trash_listed(&mut self, listed: Result<Vec<Location>, Error>) -> Task<Message> {
@@ -180,13 +185,14 @@ impl App {
                 .collect();
             kinds.sort_unstable();
             kinds.dedup();
+            let scale = self.thumbs.scale;
             let lookup = work::run(move || {
                 let kinds: Vec<&str> = kinds.iter().map(AsRef::as_ref).collect();
-                Offer::Programs(apps::for_types(&kinds), files)
+                Offer::Programs(programs::dress(apps::for_types(&kinds), scale), files)
             });
             (items, Task::future(lookup))
         };
-        let mut menu = Menu::new(at, items);
+        let mut menu = Menu::new(at, self.possible(items));
         if by_key {
             menu.start();
         }
@@ -206,9 +212,18 @@ impl App {
             let mut device = device.filter(|it| it.folder.as_ref() == Some(place));
             contents::for_place(place, self.is_bookmarked(place), device.next())
         };
-        self.menu = Some(Menu::new(Point::ORIGIN, items));
+        self.menu = Some(Menu::new(Point::ORIGIN, self.possible(items)));
         self.menu_for = None;
         self.menus += 1;
+    }
+
+    /// Those of the entries that this window can do.
+    fn possible(&self, items: Vec<Item>) -> Vec<Item> {
+        if self.choosing.is_some() {
+            contents::without_panes(items)
+        } else {
+            items
+        }
     }
 
     fn is_bookmarked(&self, location: &Location) -> bool {
@@ -244,12 +259,7 @@ impl App {
             Command::ExtractTo => return self.ask_folder(),
             Command::Terminal => return self.open_terminal(),
             Command::AsRoot => return self.open_as_root(),
-            Command::Properties => {
-                let properties = Properties::new(self.meant());
-                let looks = properties.look();
-                let number = self.show_prompt(Prompt::Properties(Box::new(properties)));
-                return looks.map(move |event| Message::Prompt(number, event));
-            }
+            Command::Properties => return self.show_properties(self.meant()),
             Command::Restore => {
                 let selection = self.tab().folder.selection();
                 let files: Vec<_> = selection
@@ -281,6 +291,13 @@ impl App {
         Task::none()
     }
 
+    pub(super) fn show_properties(&mut self, files: Vec<Location>) -> Task<Message> {
+        let properties = Properties::new(files, self.thumbs.scale);
+        let looks = properties.look();
+        let number = self.show_prompt(Prompt::Properties(Box::new(properties)));
+        looks.map(move |event| Message::Prompt(number, event))
+    }
+
     /// The selected files if all of them are archives.
     fn archives(&self) -> Vec<Location> {
         let selection = self.tab().folder.selection();
@@ -301,7 +318,9 @@ impl App {
         let files = destinations(&selection);
         let open = open_with::OpenWith::new(files, one_kind.then_some(kind));
         let number = self.show_prompt(Prompt::OpenWith(open));
-        let programs = Task::perform(work::run(apps::all), move |programs| {
+        let scale = self.thumbs.scale;
+        let all = work::run(move || programs::dress(apps::all(), scale));
+        let programs = Task::perform(all, move |programs| {
             let programs = programs.unwrap_or_default();
             Message::Prompt(number, prompt::Event::Programs(programs))
         });
@@ -330,12 +349,19 @@ impl App {
             return Task::none();
         }
         let start = archives.first().and_then(Location::parent);
-        let Some(start) = start.and_then(|folder| folder.reachable_path()) else {
+        let Some(start) = start.filter(|folder| folder.scheme() != "admin") else {
             return self.toast("These archives cannot be unpacked from there".to_owned());
         };
-        let chosen = async move { dialog::choose_folder("Extract to", "Extract", &start).await };
-        Task::perform(chosen, move |chosen| {
-            Message::ExtractInto(archives.clone(), chosen)
+        let ask = Ask {
+            what: What::Folders { several: false },
+            title: "Extract to".to_owned(),
+            accept: Some("Extract".to_owned()),
+            start: Some(start.uri()),
+            ..Ask::default()
+        };
+        self.ask_files(ask).map(move |chosen| {
+            let folder = chosen.map(|answer| answer?.places().into_iter().next());
+            Message::ExtractInto(archives.clone(), folder)
         })
     }
 

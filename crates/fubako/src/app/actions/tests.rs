@@ -12,7 +12,7 @@ use super::super::jobs::{self, Job, Question};
 use super::super::preview::demo;
 use super::*;
 use crate::app::folder::tests::entry;
-use crate::storage::settings::{Action, For, Packing, Typing};
+use crate::storage::settings::{Action, For, Packing};
 
 fn app() -> App {
     let mut app = demo(fubako_ui::Palette::DARK);
@@ -264,7 +264,6 @@ async fn shortcuts_are_no_letters_of_the_menu() {
 #[tokio::test]
 async fn a_filter_shows_as_long_as_it_is_on() {
     let mut app = app();
-    app.settings.typing = Typing::Filter;
     let _ = app.type_name("notes".to_owned());
     right_click(&mut app, Some("notes.md"));
     named(&mut app, Named::Escape);

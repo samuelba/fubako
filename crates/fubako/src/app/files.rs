@@ -33,6 +33,13 @@ const DRAG_START: f32 = 6.0;
 /// The pixels a line of the wheel scrolls.
 const WHEEL: f32 = 60.0;
 
+/// How names are set in the grid.
+const IN_GRID: Setting = Setting {
+    size: TEXT,
+    align: Alignment::Center,
+    lines: NAME_LINES,
+};
+
 /// What files can be dropped on here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Spot {
@@ -230,9 +237,35 @@ impl<Message> Files<'_, Message> {
     }
 
     /// The file under `pointer`, a point of the window.
-    fn hit(&self, geometry: &Geometry, bounds: Rectangle, pointer: Point) -> Option<Hit> {
+    fn hit(
+        &self,
+        renderer: &Renderer,
+        labels: &Labels,
+        bounds: Rectangle,
+        pointer: Point,
+    ) -> Option<Hit> {
+        let geometry = self.folder.geometry();
         let point = self.inside(bounds, pointer);
-        geometry.at(point, name_end(&self.columns(bounds.width)))
+        let hit = geometry.at(point, name_end(&self.columns(bounds.width)))?;
+        let grid = self.folder.view.mode == Mode::Grid;
+        let on_it = || {
+            self.tile(renderer, labels, &geometry, hit.position)
+                .contains(point)
+        };
+        (!grid || on_it()).then_some(hit)
+    }
+
+    /// The ground of a file in the grid.
+    fn tile(
+        &self,
+        renderer: &Renderer,
+        labels: &Labels,
+        geometry: &Geometry,
+        position: usize,
+    ) -> Rectangle {
+        let name = &self.folder.entry(position).name;
+        let width = geometry.name_place(position, 0.0).width;
+        geometry.tile(position, labels.size(renderer, name, IN_GRID, width))
     }
 
     /// A point of the window as one of the folder.
@@ -264,6 +297,7 @@ impl<Message> Files<'_, Message> {
 
     fn press(
         &self,
+        renderer: &Renderer,
         state: &mut State,
         shell: &mut Shell<'_, Message>,
         bounds: Rectangle,
@@ -283,7 +317,7 @@ impl<Message> Files<'_, Message> {
             self.move_bar(shell, &geometry, bounds, pointer, held);
             return;
         }
-        let hit = self.hit(&geometry, bounds, pointer);
+        let hit = self.hit(renderer, &state.labels, bounds, pointer);
         let click = Click::new(pointer, Button::Left, state.last_click);
         state.last_click = Some(click);
         state.press = Some(Press::Down(hit, pointer));
@@ -333,6 +367,7 @@ impl<Message> Files<'_, Message> {
     /// Tells what files are dragged over, and scrolls at the edges.
     fn follow_drag(
         &self,
+        renderer: &Renderer,
         state: &mut State,
         shell: &mut Shell<'_, Message>,
         bounds: Rectangle,
@@ -341,7 +376,7 @@ impl<Message> Files<'_, Message> {
         const EDGE: f32 = 36.0;
         let geometry = self.folder.geometry();
         let over = pointer.map(|at| {
-            let hit = self.hit(&geometry, bounds, at);
+            let hit = self.hit(renderer, &state.labels, bounds, at);
             hit.map_or(Spot::Folder, |hit| Spot::File(hit.position))
         });
         if state.over != over {
@@ -414,7 +449,12 @@ impl<Message> Files<'_, Message> {
         let entry = self.folder.entry(position);
         let list = self.folder.view.mode == Mode::List;
         let cell = geometry.cell(position) + scene.shift;
-        self.draw_ground(renderer, cell, position, hovered);
+        let ground = if list {
+            cell
+        } else {
+            self.tile(renderer, scene.labels, geometry, position) + scene.shift
+        };
+        self.draw_ground(renderer, ground, position, hovered);
 
         self.draw_icon(renderer, scene, entry, position);
         let color = if self.is_faded(entry) {
@@ -423,14 +463,14 @@ impl<Message> Files<'_, Message> {
             palette.text
         };
         let name = geometry.name_place(position, name_end(&scene.columns)) + scene.shift;
-        let setting = Setting {
-            size: TEXT,
-            align: if list {
-                Alignment::Left
-            } else {
-                Alignment::Center
-            },
-            lines: if list { 1 } else { NAME_LINES },
+        let setting = if list {
+            Setting {
+                size: TEXT,
+                align: Alignment::Left,
+                lines: 1,
+            }
+        } else {
+            IN_GRID
         };
         let (labels, view) = (scene.labels, scene.view);
         labels.draw(renderer, &entry.name, setting, name, color, view);
@@ -453,7 +493,7 @@ impl<Message> Files<'_, Message> {
     fn draw_ground(
         &self,
         renderer: &mut Renderer,
-        cell: Rectangle,
+        ground: Rectangle,
         position: usize,
         hovered: bool,
     ) {
@@ -485,7 +525,7 @@ impl<Message> Files<'_, Message> {
             width: if line == Color::TRANSPARENT { 0.0 } else { 1.0 },
             radius: radius::CONTROL.into(),
         };
-        fill_quad(renderer, cell, border, fill);
+        fill_quad(renderer, ground, border, fill);
     }
 
     /// The mark of a link on its icon.
@@ -573,11 +613,7 @@ impl<Message> Files<'_, Message> {
         let place = scene.geometry.name_place(position, 0.0) + scene.shift;
         let palette = self.palette;
         let draw = |renderer: &mut Renderer, lines, color| {
-            let setting = Setting {
-                size: TEXT,
-                align: Alignment::Center,
-                lines,
-            };
+            let setting = Setting { lines, ..IN_GRID };
             let (labels, view) = (scene.labels, scene.view);
             labels.draw(renderer, &entry.name, setting, place, color, view)
         };
@@ -587,10 +623,10 @@ impl<Message> Files<'_, Message> {
         }
         renderer.with_layer(scene.view, |renderer| {
             let (height, _) = draw(renderer, MOST_LINES, Color::TRANSPARENT);
-            let cell = scene.geometry.cell(position) + scene.shift;
+            let tile = self.tile(renderer, scene.labels, &scene.geometry, position) + scene.shift;
             let bounds = Rectangle {
-                height: place.y + height + 6.0 - cell.y,
-                ..cell
+                height: place.y + height + 6.0 - tile.y,
+                ..tile
             };
             let ground = if self.folder.is_selected(position) {
                 let tint = if self.dimmed {
@@ -764,7 +800,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Files<'_, Message> {
         event: &Input,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
-        _renderer: &Renderer,
+        renderer: &Renderer,
         _clipboard: &mut dyn Clipboard,
         shell: &mut Shell<'_, Message>,
         _viewport: &Rectangle,
@@ -773,7 +809,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Files<'_, Message> {
         let bounds = layout.bounds();
         let over = cursor.position_over(bounds);
         if self.drag {
-            self.follow_drag(state, shell, bounds, over);
+            self.follow_drag(renderer, state, shell, bounds, over);
         } else {
             state.over = None;
         }
@@ -799,10 +835,10 @@ impl<Message> Widget<Message, Theme, Renderer> for Files<'_, Message> {
                 let Some(at) = over else {
                     return;
                 };
-                let hit = self.hit(&self.folder.geometry(), bounds, at);
+                let hit = self.hit(renderer, &state.labels, bounds, at);
                 let position = hit.map(|hit| hit.position);
                 match (button, position) {
-                    (Button::Left, _) => self.press(state, shell, bounds, at),
+                    (Button::Left, _) => self.press(renderer, state, shell, bounds, at),
                     (Button::Right, _) => self.tell(shell, Event::Menu(position, at)),
                     (Button::Middle, Some(position)) => {
                         self.tell(shell, Event::MiddleClicked(position));
@@ -879,7 +915,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Files<'_, Message> {
         let hovered = cursor
             .position_over(view)
             .filter(|_| state.press.is_none() && !self.drag)
-            .and_then(|at| self.hit(&scene.geometry, view, at))
+            .and_then(|at| self.hit(renderer, &state.labels, view, at))
             .map(|hit| hit.position);
         let visible = scene.geometry.visible(self.folder.scroll);
         renderer.with_layer(clip, |renderer| {

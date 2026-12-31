@@ -102,6 +102,9 @@ impl App {
         self.next_tab += 1;
         let view = self.view_of(&location);
         let mut tab = Tab::new(id, location, view, self.settings.show_hidden);
+        if let Some(sieve) = self.sieve() {
+            tab.folder.sift(Some(sieve));
+        }
         if let Some(current) = self.tabs.get(self.current) {
             tab.folder.size = current.folder.size;
             tab.right = current.right;

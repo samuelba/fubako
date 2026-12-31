@@ -38,6 +38,9 @@ impl App {
             self.use_pane_of(id);
         }
         let done = self.files_event_in(id, event);
+        if matches!(event, Event::Pressed(Some(_), modifiers) if modifiers.is_empty()) {
+            self.take_name();
+        }
         let menu = match event {
             Event::Menu(_, at) => self.open_menu(at, false),
             Event::MenuByKey(at) => self.open_menu(at, true),

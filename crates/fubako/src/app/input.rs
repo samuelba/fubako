@@ -3,6 +3,7 @@
 use iced::keyboard::{self, Modifiers};
 use iced::{Event as Input, Task, event, mouse, window};
 
+use super::changes::Confirm;
 use super::keys::{self, Command};
 use super::{App, Message, dialogs, thumbs};
 
@@ -74,6 +75,9 @@ impl App {
             return Task::none();
         }
         if self.confirm.is_some() {
+            if enter && matches!(self.confirm, Some(Confirm::Replace(..))) {
+                return Task::none();
+            }
             if enter {
                 return self.confirmed();
             }

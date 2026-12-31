@@ -4,7 +4,9 @@
 //! files, so it survives sorting, filtering and changes on disk.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
+use fubako_core::sieve::Sieve;
 use fubako_core::{Entry, Error, Location, jump};
 use iced::{Rectangle, Size};
 
@@ -41,6 +43,10 @@ pub struct Folder {
     pub show_hidden: bool,
     /// The files were found in the folder and below it.
     pub results: bool,
+    /// What is wanted of the files, if not all.
+    sieve: Option<Arc<Sieve>>,
+    /// How many it holds back.
+    held_back: usize,
     entries: Vec<Entry>,
     /// The entries shown, in order.
     shown: Vec<usize>,
@@ -67,6 +73,8 @@ impl Folder {
             size: Size::new(800.0, 600.0),
             show_hidden,
             results: false,
+            sieve: None,
+            held_back: 0,
             entries: Vec::new(),
             shown: Vec::new(),
             selected: HashSet::new(),
@@ -78,6 +86,16 @@ impl Folder {
         }
     }
 
+    /// Another folder in place of this one, shown as this one is.
+    #[must_use]
+    pub fn next(&self, location: Location, view: View) -> Self {
+        Self {
+            size: self.size,
+            sieve: self.sieve.clone(),
+            ..Self::new(location, view, self.show_hidden)
+        }
+    }
+
     /// The same folder, to take in files found in it and below.
     #[must_use]
     pub fn for_results(&self) -> Self {
@@ -86,9 +104,8 @@ impl Folder {
             ..self.view
         };
         Self {
-            size: self.size,
             results: true,
-            ..Self::new(self.location.clone(), view, self.show_hidden)
+            ..self.next(self.location.clone(), view)
         }
     }
 
@@ -98,7 +115,6 @@ impl Folder {
         let selected = selected.map(|entry| entry.location.clone()).collect();
         let awaited = std::mem::take(&mut self.awaited);
         *self = Self {
-            size: self.size,
             results: self.results,
             awaited: if awaited.is_empty() {
                 selected
@@ -106,7 +122,7 @@ impl Folder {
                 awaited
             },
             filter: std::mem::take(&mut self.filter),
-            ..Self::new(self.location.clone(), self.view, self.show_hidden)
+            ..self.next(self.location.clone(), self.view)
         };
     }
 
@@ -209,13 +225,23 @@ impl Folder {
 
     /// Puts the files in order again after a change to the view, the filter or the entries.
     pub fn arrange(&mut self) {
-        let mut shown: Vec<usize> = (0..self.entries.len())
+        let sieve = self.sieve.as_deref();
+        let wanted: Vec<usize> = (0..self.entries.len())
+            .filter(|index| sieve.is_none_or(|sieve| sieve.passes(&self.entries[*index])))
+            .collect();
+        self.held_back = self.entries.len() - wanted.len();
+        let mut shown: Vec<usize> = wanted
+            .into_iter()
             .filter(|index| {
                 let entry = &self.entries[*index];
-                (self.show_hidden || !entry.hidden || self.location.is_trash())
-                    && (self.filter.is_empty() || jump::holds(&entry.folded, &self.filter))
+                self.show_hidden || !entry.hidden || self.location.is_trash()
             })
             .collect();
+        if !self.filter.is_empty() {
+            let names = shown.iter().map(|index| &*self.entries[*index].folded);
+            let matches = jump::matches(names, &self.filter);
+            shown = matches.into_iter().map(|place| shown[place]).collect();
+        }
         let sort = self.view.sort;
         shown.sort_by(|a, b| sort.compare(&self.entries[*a], &self.entries[*b]));
         self.shown = shown;
@@ -238,6 +264,18 @@ impl Folder {
         }
     }
 
+    /// Shows only what passes, from now on.
+    pub fn sift(&mut self, sieve: Option<Arc<Sieve>>) {
+        self.sieve = sieve;
+        self.arrange();
+        self.scroll = self.scroll.min(self.geometry().furthest());
+    }
+
+    /// How many files are not of the kind wanted.
+    pub fn held_back(&self) -> usize {
+        self.held_back
+    }
+
     pub fn len(&self) -> usize {
         self.shown.len()
     }
@@ -248,7 +286,7 @@ impl Folder {
 
     /// How many files the current settings hide.
     pub fn hidden(&self) -> usize {
-        self.entries.len() - self.shown.len()
+        self.entries.len() - self.held_back - self.shown.len()
     }
 
     pub fn entry(&self, position: usize) -> &Entry {

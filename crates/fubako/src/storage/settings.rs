@@ -171,9 +171,9 @@ pub enum Appearance {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Typing {
     /// Goes to the first match.
-    #[default]
     Jump,
     /// Shows only the matches.
+    #[default]
     Filter,
 }
 
@@ -270,7 +270,7 @@ mod tests {
     fn settings_round_trip() {
         let settings = Settings {
             appearance: Appearance::Light,
-            typing: Typing::Filter,
+            typing: Typing::Jump,
             packing: Packing::TarZst,
             actions: vec![Action {
                 name: "Resize".to_owned(),

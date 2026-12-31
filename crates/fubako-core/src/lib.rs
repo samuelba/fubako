@@ -20,6 +20,7 @@ pub mod ops;
 pub mod places;
 pub mod replace;
 pub mod search;
+pub mod sieve;
 pub mod sort;
 pub mod templates;
 pub mod thumbs;

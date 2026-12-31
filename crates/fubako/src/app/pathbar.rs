@@ -12,7 +12,7 @@ use iced::widget::{Column, Id, Row, button, container, mouse_area, row, text, te
 use iced::{Alignment, Background, Border, Element, Length, Task, mouse, widget::operation};
 use unicode_segmentation::UnicodeSegmentation as _;
 
-use super::style;
+use super::{drops, style};
 use crate::work;
 
 pub const HEIGHT: f32 = 34.0;
@@ -315,23 +315,48 @@ fn shortened(label: &str) -> String {
     format!("{}…", start.trim_end())
 }
 
+/// Files being dragged over the window.
+pub struct Dropping<Message> {
+    pub dragging: bool,
+    /// The folder they would go to, by its place on the way.
+    pub target: Option<usize>,
+    pub on_over: fn(usize, Option<Location>) -> Message,
+}
+
 /// The bar with buttons, `width` wide. A click beside them edits the path.
 pub fn buttons<'a, Message: Clone + 'a>(
     crumbs: Vec<Crumb>,
     width: f32,
     palette: Palette,
+    drop: &Dropping<Message>,
     go: impl Fn(Location) -> Message,
     edit: Message,
 ) -> Element<'a, Message> {
     let skipped = left_out(&crumbs, width);
+    let crumb = |label, index, location: Location, current: bool| {
+        let fill = if drop.target == Some(index) {
+            Some(palette.accent.scale_alpha(0.3))
+        } else {
+            current.then_some(palette.surface[2])
+        };
+        let button = button(label)
+            .padding([4.0, space::S])
+            .style(widget::ghost(palette, fill))
+            .on_press(go(location.clone()));
+        let on_over = drop.on_over;
+        drops::zone(button, drop.dragging, move |over| {
+            on_over(index, over.then(|| location.clone()))
+        })
+    };
     let mut bar = Row::new().align_y(Alignment::Center).spacing(1);
     if skipped > 0 {
         let hidden = crumbs[skipped - 1].location.clone();
-        bar = bar.push(crumb(text("…").size(13).into(), false, palette, go(hidden)));
+        let label = Row::new().push(text("…").size(13));
+        bar = bar.push(crumb(label, skipped - 1, hidden, false));
         bar = bar.push(style::icon(Icon::Right, 12.0, palette.muted));
     }
-    for (index, step) in crumbs.into_iter().skip(skipped).enumerate() {
-        if index > 0 {
+    for (index, step) in crumbs.into_iter().enumerate().skip(skipped) {
+        if index > skipped {
             bar = bar.push(style::icon(Icon::Right, 12.0, palette.muted));
         }
         let color = if step.current {
@@ -348,12 +373,7 @@ pub fn buttons<'a, Message: Clone + 'a>(
             let name = text(shortened(&step.label)).size(13).color(color);
             label = label.push(name.wrapping(text::Wrapping::None));
         }
-        bar = bar.push(crumb(
-            label.into(),
-            step.current,
-            palette,
-            go(step.location),
-        ));
+        bar = bar.push(crumb(label, index, step.location, step.current));
     }
     let field = container(bar)
         .padding([0.0, 4.0])
@@ -373,22 +393,6 @@ pub fn buttons<'a, Message: Clone + 'a>(
     mouse_area(field)
         .on_press(edit)
         .interaction(mouse::Interaction::Text)
-        .into()
-}
-
-fn crumb<'a, Message: Clone + 'a>(
-    label: Element<'a, Message>,
-    current: bool,
-    palette: Palette,
-    on_press: Message,
-) -> Element<'a, Message> {
-    button(label)
-        .padding([4.0, space::S])
-        .style(widget::ghost(
-            palette,
-            current.then_some(palette.surface[2]),
-        ))
-        .on_press(on_press)
         .into()
 }
 

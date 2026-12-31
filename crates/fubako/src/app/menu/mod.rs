@@ -13,6 +13,7 @@ use iced::keyboard::Key;
 use iced::keyboard::key::Named;
 
 use super::Message;
+use super::programs::Program;
 
 /// How long the pointer may cross other entries on its way into a submenu.
 pub const CROSSING: Duration = Duration::from_millis(180);
@@ -29,6 +30,8 @@ pub enum Item {
 #[derive(Debug, Clone)]
 pub struct Entry {
     pub icon: Option<Icon>,
+    /// The program it is about, whose icon it has instead.
+    pub program: Option<Program>,
     pub label: String,
     /// The shortcut that does the same.
     pub keys: &'static str,

@@ -1,6 +1,6 @@
 //! Text shaped once and kept, shortened in the middle where it does not fit.
 
-use std::cell::RefCell;
+use std::cell::{RefCell, RefMut};
 use std::collections::HashMap;
 
 use fubako_core::entry::plain;
@@ -58,6 +58,34 @@ impl Labels {
         *frame += 1;
     }
 
+    /// The room `text` takes when it is set `width` wide.
+    pub fn size(&self, renderer: &Renderer, text: &str, setting: Setting, width: f32) -> Size {
+        self.shaped(renderer.default_font(), &plain(text), setting, width)
+            .paragraph
+            .min_bounds()
+    }
+
+    fn shaped(&self, font: Font, text: &str, setting: Setting, width: f32) -> RefMut<'_, Kept> {
+        let key = Key {
+            text: text.to_owned(),
+            width: width.to_bits(),
+            size: setting.size.to_bits(),
+            lines: setting.lines,
+        };
+        RefMut::map(self.kept.borrow_mut(), |(frame, kept)| {
+            let label = kept.entry(key).or_insert_with(|| {
+                let (paragraph, shortened) = fit(text, setting, width, font);
+                Kept {
+                    paragraph,
+                    shortened,
+                    frame: 0,
+                }
+            });
+            label.frame = *frame;
+            label
+        })
+    }
+
     /// Draws `text` into `place`, in the middle of its height if it is a single line. Gives the
     /// height it takes and whether it was shortened.
     pub fn draw(
@@ -70,23 +98,7 @@ impl Labels {
         clip: Rectangle,
     ) -> (f32, bool) {
         let text = &*plain(text);
-        let font = renderer.default_font();
-        let (frame, kept) = &mut *self.kept.borrow_mut();
-        let key = Key {
-            text: text.to_owned(),
-            width: place.width.to_bits(),
-            size: setting.size.to_bits(),
-            lines: setting.lines,
-        };
-        let label = kept.entry(key).or_insert_with(|| {
-            let (paragraph, shortened) = fit(text, setting, place.width, font);
-            Kept {
-                paragraph,
-                shortened,
-                frame: 0,
-            }
-        });
-        label.frame = *frame;
+        let label = self.shaped(renderer.default_font(), text, setting, place.width);
         let bounds = label.paragraph.min_bounds();
         let top = if setting.lines == 1 {
             place.y + (place.height - bounds.height) / 2.0

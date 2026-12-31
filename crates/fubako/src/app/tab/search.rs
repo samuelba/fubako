@@ -13,7 +13,6 @@ use gio::prelude::CancellableExt as _;
 use iced::Task;
 
 use super::{Numbered, PATIENCE, Tab};
-use crate::app::folder::Folder;
 use crate::storage::views::View;
 use crate::work;
 
@@ -122,9 +121,7 @@ impl Tab {
         if self.folder.results {
             let selected = self.selected();
             let view = self.search.as_ref().map_or(self.folder.view, |it| it.view);
-            let size = self.folder.size;
-            self.folder = Folder::new(self.location().clone(), view, self.folder.show_hidden);
-            self.folder.size = size;
+            self.folder = self.folder.next(self.location().clone(), view);
             self.folder.await_files(selected);
         }
         self.open()

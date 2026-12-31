@@ -60,7 +60,8 @@ impl Theme {
     }
 }
 
-fn load(path: &Path) -> Option<Picture> {
+/// Reads a picture of a theme.
+pub fn load(path: &Path) -> Option<Picture> {
     if path.extension().is_some_and(|it| it == "svg") {
         return Some(Picture::Drawn(svg::Handle::from_path(path)));
     }
@@ -110,12 +111,16 @@ impl App {
     }
 
     pub(super) fn picture_view<'a>(&self, entry: &Entry, side: f32) -> Element<'a, Message> {
-        match self.picture(entry, side) {
-            Picture::Drawn(handle) => svg(handle).width(side).height(side).into(),
-            Picture::Pixels(thumb) => image(thumb.handle)
-                .width(Length::Fixed(side))
-                .height(Length::Fixed(side))
-                .into(),
-        }
+        view(self.picture(entry, side), side)
+    }
+}
+
+pub fn view<'a, Message: 'a>(picture: Picture, side: f32) -> Element<'a, Message> {
+    match picture {
+        Picture::Drawn(handle) => svg(handle).width(side).height(side).into(),
+        Picture::Pixels(thumb) => image(thumb.handle)
+            .width(Length::Fixed(side))
+            .height(Length::Fixed(side))
+            .into(),
     }
 }

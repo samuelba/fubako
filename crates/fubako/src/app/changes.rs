@@ -16,6 +16,7 @@ use super::keys::Command;
 use super::prompt::Prompt;
 use super::prompt::rename::{self, Rename};
 use super::{App, Message, Toast, format, search, tab};
+use crate::desktop::foreign;
 use crate::desktop::uri_list::Copied;
 use crate::work;
 
@@ -29,6 +30,8 @@ const STILL_THERE: std::time::Duration = std::time::Duration::from_secs(3);
 pub enum Confirm {
     /// Deletes files for good.
     Delete(Vec<Location>),
+    /// Lets another program write over a file, which it knows by this address.
+    Replace(Location, String, Option<String>),
     /// Closes the window while there is work.
     Close(window::Id),
 }
@@ -325,6 +328,7 @@ impl App {
     pub(super) fn confirmed(&mut self) -> Task<Message> {
         match self.confirm.take() {
             Some(Confirm::Delete(files)) => self.start(Request::Delete(files), Purpose::Plain),
+            Some(Confirm::Replace(_, uri, _)) => self.answer_with(vec![uri]),
             Some(Confirm::Close(id)) => {
                 self.closing = Some(id);
                 for job in &mut self.jobs {
@@ -338,7 +342,7 @@ impl App {
 
     /// Closes the window, once operations have ended if it is about to.
     pub(super) fn close(&mut self, id: window::Id) -> Task<Message> {
-        if self.jobs.is_empty() {
+        if self.jobs.is_empty() || self.is_answered() {
             self.closing = Some(id);
             return self.close_when_idle();
         }
@@ -352,7 +356,10 @@ impl App {
         let Some(id) = self.closing.filter(|_| self.jobs.is_empty()) else {
             return Task::none();
         };
-        self.geometry.save();
+        if self.choosing.is_none() {
+            self.geometry.save();
+        }
+        foreign::leave();
         self.save_views()();
         self.drag = None;
         if let Some(device) = self.device.take() {

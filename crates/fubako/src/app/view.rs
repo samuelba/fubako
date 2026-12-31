@@ -22,6 +22,8 @@ use crate::storage::views::{GRID_ICONS, LIST_ICONS, Mode};
 
 /// With less than this beside the preview there is no room for the sidebar.
 const ROOM_FOR_SIDEBAR: f32 = 560.0;
+/// In a narrower window the buttons for what is rarely needed there are left to their keys.
+const ROOM_FOR_BUTTONS: f32 = 720.0;
 /// How much more it has to be with a second pane.
 const ROOM_FOR_PANE: f32 = 260.0;
 
@@ -84,7 +86,13 @@ impl App {
         });
         // It has a place also when it is not there, so that the files keep theirs.
         let notice = self.release_notice().unwrap_or_else(|| gap().into());
-        let window = column![self.toolbar(), self.line(), notice, body];
+        let toolbar = responsive(move |size| self.toolbar(size.width >= ROOM_FOR_BUTTONS));
+        let toolbar = container(toolbar).height(pathbar::HEIGHT + 2.0 * space::S);
+        let window = column![toolbar, self.line(), notice, body];
+        let window = match self.choosing_bar() {
+            Some(bar) => window.push(self.line()).push(bar),
+            None => window,
+        };
         let at = self.drag.as_ref().map(|drag| drag.at);
         let window = drops::pointed(window, at);
         let toast = self.toast.as_ref();
@@ -138,7 +146,7 @@ impl App {
         widget::icon_button(icon, label, self.palette, active, message)
     }
 
-    fn toolbar(&self) -> Element<'_, Message> {
+    fn toolbar(&self, roomy: bool) -> Element<'_, Message> {
         let tab = self.tab();
         let mode = tab.folder.view.mode;
         let up = tab.location().parent().is_some();
@@ -150,6 +158,7 @@ impl App {
         };
         let when = |possible: bool, command| possible.then_some(command);
         let button = |icon, label, command| self.command_button(icon, label, false, command);
+        let whole = self.choosing.is_none();
         row![
             self.command_button(
                 Icon::Sidebar,
@@ -168,6 +177,7 @@ impl App {
                 when(tab.can_go_forward(), Command::Forward)
             ),
             button(Icon::Up, "Up (Alt+Up)", when(up, Command::Up)),
+            roomy.then(|| button(Icon::Refresh, "Reload (F5)", Some(Command::Reload))),
             self.path_bar(),
             widget::icon_button(
                 Icon::Search,
@@ -188,13 +198,19 @@ impl App {
                 mode == Mode::List,
                 Some(Command::Show(Mode::List))
             ),
+            (roomy && whole).then(|| self.command_button(
+                Icon::DualPane,
+                "Second pane (F3)",
+                self.other.is_some(),
+                Some(Command::TogglePanes)
+            )),
             self.command_button(
                 Icon::Preview,
                 "Preview (Space)",
                 self.settings.preview,
                 Some(Command::TogglePreview)
             ),
-            button(Icon::Settings, "Settings (Ctrl+,)", Some(Command::Settings)),
+            whole.then(|| button(Icon::Settings, "Settings (Ctrl+,)", Some(Command::Settings))),
         ]
         .spacing(space::XS)
         .padding(space::S)
@@ -210,11 +226,20 @@ impl App {
         if let Some(search) = tab.search() {
             return self.search_field(search);
         }
+        let target = match self.drag.as_ref().and_then(Dragging::zone) {
+            Some(Zone::Crumb(index)) => Some(index),
+            _ => None,
+        };
         let bar = responsive(move |size| {
             pathbar::buttons(
                 pathbar::crumbs(&tab.trail, tab.location(), &self.home),
                 size.width,
                 self.palette,
+                &pathbar::Dropping {
+                    dragging: self.drag.is_some(),
+                    target,
+                    on_over: |index, over| Message::DraggedOver(Zone::Crumb(index), over),
+                },
                 Message::Go,
                 Message::Command(Command::EditPath),
             )
@@ -228,15 +253,29 @@ impl App {
     /// The completions, under the path bar.
     fn path_offers(&self) -> Option<Element<'_, Message>> {
         let path = self.path.as_ref()?;
-        let offers = pathbar::offers(path, self.palette, Message::Path)?;
-        let buttons = |count: f32| count * (widget::CONTROL + space::XS);
-        let place = Padding {
-            top: space::S + pathbar::HEIGHT + 4.0,
-            left: space::S + buttons(4.0),
-            right: space::S + buttons(5.0),
-            bottom: 0.0,
-        };
-        Some(container(offers).padding(place).into())
+        pathbar::offers(path, self.palette, Message::Path)?;
+        let buttons = |count: f32| space::S + count * (widget::CONTROL + space::XS);
+        let offers = responsive(move |size| {
+            let more = if size.width >= ROOM_FOR_BUTTONS {
+                1.0
+            } else {
+                0.0
+            };
+            let right = if self.choosing.is_some() {
+                4.0
+            } else {
+                5.0 + more
+            };
+            let place = Padding {
+                top: space::S + pathbar::HEIGHT + 4.0,
+                left: buttons(4.0 + more),
+                right: buttons(right),
+                bottom: 0.0,
+            };
+            let offers = pathbar::offers(path, self.palette, Message::Path);
+            container(offers).padding(place).into()
+        });
+        Some(offers.into())
     }
 
     /// A warning that everything can be changed here, with a way out of it to `user`.
@@ -297,12 +336,7 @@ impl App {
             layers = layers.push(note);
         }
         if let Some(typed) = self.typed.as_ref().filter(|_| in_use) {
-            let found = typed.matches.len();
-            let count = match found {
-                0 => "nothing here".to_owned(),
-                1 => "1 match".to_owned(),
-                _ => format!("{} of {found}", typed.at + 1),
-            };
+            let count = typed.count(self.settings.typing);
             layers = layers.push(self.pill_at_bottom(&format!("{}   {count}", typed.text), None));
         }
         layers.into()
@@ -409,7 +443,10 @@ impl App {
                 (Icon::Search, palette.muted, title, more)
             }
             State::Ready => {
-                let title = if folder.location.is_trash() {
+                let nothing = self.choosing.as_ref().filter(|_| folder.held_back() > 0);
+                let title = if let Some(choosing) = nothing {
+                    choosing.nothing()
+                } else if folder.location.is_trash() {
                     "The trash is empty"
                 } else {
                     "This folder is empty"

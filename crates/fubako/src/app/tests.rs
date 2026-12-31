@@ -53,8 +53,9 @@ fn at(path: &str) -> Location {
 }
 
 #[tokio::test]
-async fn typing_goes_to_the_file_in_this_folder() {
+async fn typing_can_go_to_the_file_instead() {
     let mut app = app();
+    app.settings.typing = Typing::Jump;
     type_text(&mut app, "no");
     assert_eq!(selected(&app), ["notes.md"]);
     assert_eq!(
@@ -78,6 +79,7 @@ async fn typing_goes_to_the_file_in_this_folder() {
 #[tokio::test]
 async fn arrows_go_through_the_matches() {
     let mut app = app();
+    app.settings.typing = Typing::Jump;
     type_text(&mut app, "t");
     assert_eq!(selected(&app), ["talk.odp"]);
     press(&mut app, Key::Named(Named::ArrowDown), None);
@@ -93,9 +95,27 @@ async fn arrows_go_through_the_matches() {
 }
 
 #[tokio::test]
-async fn typing_can_filter_instead() {
+async fn typing_shows_only_the_matches_in_this_folder() {
     let mut app = app();
-    app.settings.typing = Typing::Filter;
+    type_text(&mut app, "o");
+    let folder = &app.tab().folder;
+    let names = (0..folder.len()).map(|position| folder.entry(position).name.clone());
+    let shown: Vec<_> = names.collect();
+    let mut way = selected(&app);
+    for _ in 1..shown.len() {
+        press(&mut app, Key::Named(Named::ArrowRight), None);
+        way.extend(selected(&app));
+    }
+    way.dedup();
+    assert!(
+        shown.len() > 2 && shown.ends_with(&way),
+        "{shown:?} {way:?}"
+    );
+    press(&mut app, Key::Named(Named::Backspace), None);
+    assert_eq!(app.tab().folder.len(), 16);
+    type_text(&mut app, "pjt");
+    assert_eq!(selected(&app), ["projects"], "with letters left out");
+    press(&mut app, Key::Named(Named::Escape), None);
     type_text(&mut app, "pro");
     assert_eq!(app.tab().folder.len(), 1);
     press(&mut app, Key::Named(Named::Escape), None);
@@ -286,7 +306,6 @@ async fn more_files_than_anyone_wants_open_are_not_opened() {
 #[tokio::test]
 async fn a_folder_lost_behind_does_not_disturb_the_typing_in_front() {
     let mut app = app();
-    app.settings.typing = Typing::Filter;
     let _ = app.update(Message::OpenTab(at("/nonexistent/a")));
     let behind = app.tabs[1].id;
     app.tabs[1].fill(Vec::new());

@@ -1,5 +1,6 @@
 //! What there is to know about files beyond what a folder shows, and their permissions.
 
+use std::fmt::Write as _;
 use std::fs::Permissions;
 use std::os::fd::AsRawFd as _;
 use std::os::unix::fs::PermissionsExt as _;
@@ -98,6 +99,40 @@ pub fn change_mode(file: &Location, identity: Identity, mode: u32, mask: u32) ->
     Ok(())
 }
 
+/// The SHA-256 of what is in `file`, as programs write it. Tells `report` how many bytes were read.
+pub fn checksum(
+    file: &Location,
+    cancellable: &gio::Cancellable,
+    mut report: impl FnMut(u64),
+) -> Result<String> {
+    use sha2::{Digest as _, Sha256};
+    let info = file.file().query_info(
+        "standard::type",
+        gio::FileQueryInfoFlags::NONE,
+        Some(cancellable),
+    )?;
+    // Reading a pipe could wait forever.
+    if info.file_type() != gio::FileType::Regular {
+        return Err(Error::Other("It is not a file with contents".to_owned()));
+    }
+    let stream = file.file().read(Some(cancellable))?;
+    let (mut sum, mut buffer, mut total) = (Sha256::new(), vec![0; 1 << 20], 0);
+    loop {
+        let read = stream.read(&mut buffer[..], Some(cancellable))?;
+        if read == 0 {
+            break;
+        }
+        sum.update(&buffer[..read]);
+        total += read as u64;
+        report(total);
+    }
+    let mut digits = String::new();
+    for byte in sum.finalize() {
+        let _ = write!(digits, "{byte:02x}");
+    }
+    Ok(digits)
+}
+
 /// What is said when a file is not the one that was looked at.
 pub fn replaced() -> Error {
     Error::Other("Another file has taken its place".to_owned())
@@ -166,6 +201,22 @@ mod tests {
     use std::os::unix::fs::symlink;
 
     use super::*;
+
+    #[test]
+    fn a_checksum_is_of_what_is_in_the_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a");
+        std::fs::write(&path, "abc").unwrap();
+        let (file, cancellable) = (Location::local(&path), gio::Cancellable::new());
+        let mut read = 0;
+        let sum = checksum(&file, &cancellable, |bytes| read = bytes).unwrap();
+        let known = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        assert_eq!((sum.as_str(), read), (known, 3));
+        let folder = Location::local(folder.path());
+        assert!(checksum(&folder, &cancellable, |_| ()).is_err());
+        cancellable.cancel();
+        assert_eq!(checksum(&file, &cancellable, |_| ()), Err(Error::Cancelled));
+    }
 
     #[test]
     fn permissions_change_only_where_asked() {

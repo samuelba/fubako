@@ -197,9 +197,7 @@ impl Tab {
         if !self.trail.is_within(&location) {
             self.trail = location.clone();
         }
-        let size = self.folder.size;
-        self.folder = Folder::new(location, view, self.folder.show_hidden);
-        self.folder.size = size;
+        self.folder = self.folder.next(location, view);
         self.search = visit
             .as_ref()
             .and_then(|visit| Some(Search::new(visit.search.clone()?, view)));

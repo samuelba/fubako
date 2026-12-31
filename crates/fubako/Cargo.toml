@@ -32,7 +32,7 @@ tracing-subscriber.workspace = true
 unicode-segmentation.workspace = true
 wayland-backend = { version = "0.3", features = ["client_system"] }
 wayland-client = "0.31"
-wayland-protocols = { version = "0.32", default-features = false, features = ["client", "staging"] }
+wayland-protocols = { version = "0.32", default-features = false, features = ["client", "staging", "unstable"] }
 zbus = { version = "6", default-features = false, features = ["tokio", "proxy", "service"] }
 
 [dev-dependencies]

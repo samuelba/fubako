@@ -8,8 +8,9 @@ use iced::{Task, window};
 use super::prompt::Prompt;
 use super::tab::Way;
 use super::{App, Message};
+use crate::chooser::{self, Answer, Ask};
 use crate::desktop::transfer::Pending;
-use crate::desktop::{self, terminal};
+use crate::desktop::{self, foreign, terminal};
 use crate::work;
 
 /// The most files and folders opened at once.
@@ -35,6 +36,9 @@ impl App {
 
     /// Opens the selected files, and folders here or each in its own tab.
     pub(super) fn open_selection(&mut self, in_tabs: bool) -> Task<Message> {
+        if self.choosing.is_some() {
+            return self.open_chosen(in_tabs);
+        }
         let selection = self.tab().folder.selection();
         if selection.len() > MOST_OPENED {
             return self.toast(format!("No more than {MOST_OPENED} files open at once"));
@@ -139,6 +143,30 @@ impl App {
             Task::perform(started, move |started| {
                 let started = started.unwrap_or_else(|| Err("it failed".to_owned()));
                 Message::Launched(name.clone(), started)
+            })
+        })
+    }
+}
+
+impl App {
+    /// Has files chosen in a window of its own, above this one.
+    pub(super) fn ask_files(&self, ask: Ask) -> Task<Result<Option<Answer>, String>> {
+        let device = self.device.clone();
+        let parent = window::latest().then(|id| match id {
+            Some(id) => window::run(id, foreign::export),
+            None => Task::done(None),
+        });
+        parent.then(move |parent| {
+            let ask = Ask {
+                parent,
+                ..ask.clone()
+            };
+            ask_token(device.clone()).then(move |pending| {
+                let ask = ask.clone();
+                Task::future(async move {
+                    let token = work::run(move || pending.and_then(Pending::wait)).await;
+                    chooser::ask(&ask, token.flatten()).await
+                })
             })
         })
     }

@@ -131,6 +131,9 @@ fn look(asked: bool) -> Task<Message> {
 
 impl App {
     pub(super) fn update_release(&mut self, step: Step) -> Task<Message> {
+        if self.choosing.is_some() {
+            return Task::none();
+        }
         match step {
             Step::Due => return self.look_when_due(),
             Step::Look if !self.release.stage.is_settled() => {

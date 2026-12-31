@@ -53,6 +53,8 @@ pub enum Edit {
     Default(bool),
     /// Whether Fubako stands in for COSMIC Files.
     Cosmic(bool),
+    /// Whether other programs have files chosen in Fubako.
+    Dialogs(bool),
     Stands(Standing, Option<String>),
 }
 
@@ -63,6 +65,7 @@ pub struct Standing {
     default: bool,
     /// Whether it stands in for COSMIC Files; `None` on other desktops.
     cosmic: Option<bool>,
+    dialogs: bool,
 }
 
 impl Standing {
@@ -71,6 +74,7 @@ impl Standing {
             installed: folders.is_installed(),
             default: folders.is_set(),
             cosmic: folders.is_cosmic().then(|| folders.is_for_cosmic()),
+            dialogs: folders.has_dialogs(),
         }
     }
 }
@@ -297,6 +301,15 @@ impl App {
                     }
                 });
             }
+            Edit::Dialogs(on) => {
+                return self.change_desktop(move |folders| {
+                    if on {
+                        folders.take_dialogs()
+                    } else {
+                        folders.leave_dialogs().map(|()| default::restart_portal())
+                    }
+                });
+            }
             edit => {
                 if let Some(panel) = self.panel() {
                     panel.update(edit);
@@ -410,6 +423,7 @@ pub fn on_cosmic() -> Standing {
         installed: true,
         default: true,
         cosmic: Some(false),
+        dialogs: false,
     }
 }
 

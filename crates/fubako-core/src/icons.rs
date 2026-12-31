@@ -1,7 +1,6 @@
-//! The desktop's icon theme: which picture it has for a kind of file.
+//! The desktop's icon theme: which picture it has for a kind of file, or a program.
 //!
-//! After the icon theme specification of freedesktop.org. Only the pictures for files and folders
-//! are looked at.
+//! After the icon theme specification of freedesktop.org.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
@@ -11,7 +10,11 @@ use gio::prelude::*;
 use crate::thumbs::Picture;
 
 const LAST: &str = "hicolor";
-const CONTEXTS: [&str; 2] = ["MimeTypes", "Places"];
+/// What the pictures of a theme are for; none is for anything.
+type Contexts = &'static [&'static str];
+const FILES: Contexts = &["MimeTypes", "Places"];
+/// Some programs take a picture of a device or a setting.
+const PROGRAMS: Contexts = &[];
 /// Longer chains of themes than this are a mistake.
 const MOST_THEMES: usize = 20;
 /// As are more folders in one.
@@ -39,11 +42,12 @@ struct Folder {
 }
 
 impl Folder {
-    fn read(index: &glib::KeyFile, group: &str) -> Option<Self> {
+    fn read(index: &glib::KeyFile, group: &str, contexts: Contexts) -> Option<Self> {
         let number = |key| index.integer(group, key).ok();
         // A theme does not have to tell.
         if let Ok(context) = index.string(group, "Context")
-            && !CONTEXTS.iter().any(|it| context.eq_ignore_ascii_case(it))
+            && !contexts.is_empty()
+            && !contexts.iter().any(|it| context.eq_ignore_ascii_case(it))
         {
             return None;
         }
@@ -84,16 +88,29 @@ impl Folder {
 }
 
 impl Icons {
-    /// The theme the desktop uses now. Blocks while its folders are read.
+    /// The pictures for files of the theme the desktop uses now. Blocks while its folders are
+    /// read.
     pub fn current() -> Option<Self> {
-        let mut places = vec![glib::home_dir().join(".icons")];
-        places.push(glib::user_data_dir().join("icons"));
-        places.extend(glib::system_data_dirs().iter().map(|it| it.join("icons")));
-        Self::load(&chosen()?, &places)
+        Self::load(&chosen()?, &places(), FILES)
+    }
+
+    /// Those of programs, with the ones the programs bring themselves. Blocks like
+    /// [`current`](Self::current).
+    pub fn of_programs() -> Self {
+        let places = places();
+        let theme = chosen().and_then(|name| Self::load(&name, &places, PROGRAMS));
+        let mut icons = theme.unwrap_or_else(|| Self {
+            themes: Vec::from_iter(Theme::load(LAST, &places, PROGRAMS).map(|(theme, _)| theme)),
+        });
+        let loose = glib::system_data_dirs().into_iter();
+        icons.themes.push(Theme::loose(
+            loose.map(|it| it.join("pixmaps")).chain(places),
+        ));
+        icons
     }
 
     /// The theme with this name in one of `places`.
-    fn load(name: &str, places: &[PathBuf]) -> Option<Self> {
+    fn load(name: &str, places: &[PathBuf], contexts: Contexts) -> Option<Self> {
         let mut themes = Vec::new();
         let mut known = HashSet::from([LAST.to_owned()]);
         // The last is next.
@@ -102,7 +119,7 @@ impl Icons {
             if themes.len() == MOST_THEMES || !known.insert(name.clone()) {
                 continue;
             }
-            if let Some((theme, parents)) = Theme::load(&name, places) {
+            if let Some((theme, parents)) = Theme::load(&name, places, contexts) {
                 themes.push(theme);
                 next.extend(parents.into_iter().rev());
             }
@@ -110,7 +127,7 @@ impl Icons {
         if themes.is_empty() {
             return None;
         }
-        themes.extend(Theme::load(LAST, places).map(|(theme, _)| theme));
+        themes.extend(Theme::load(LAST, places, contexts).map(|(theme, _)| theme));
         Some(Self { themes })
     }
 
@@ -124,8 +141,32 @@ impl Icons {
     }
 }
 
+/// The folders themes are in.
+fn places() -> Vec<PathBuf> {
+    let mut places = vec![glib::home_dir().join(".icons")];
+    places.push(glib::user_data_dir().join("icons"));
+    places.extend(glib::system_data_dirs().iter().map(|it| it.join("icons")));
+    places
+}
+
 impl Theme {
-    fn load(name: &str, places: &[PathBuf]) -> Option<(Self, Vec<String>)> {
+    /// The pictures that lie in `folders` for no theme.
+    fn loose(folders: impl Iterator<Item = PathBuf>) -> Self {
+        let mut theme = Self {
+            folders: vec![Folder {
+                least: 48,
+                most: 48,
+                scale: 1,
+            }],
+            pictures: HashMap::new(),
+        };
+        for folder in folders {
+            theme.read(&folder, 0);
+        }
+        theme
+    }
+
+    fn load(name: &str, places: &[PathBuf], contexts: Contexts) -> Option<(Self, Vec<String>)> {
         const THEME: &str = "Icon Theme";
         if name.is_empty() || name.contains('/') || name == ".." {
             return None;
@@ -157,7 +198,7 @@ impl Theme {
             if !is_inside || !known.insert(path.clone()) {
                 continue;
             }
-            let Some(folder) = Folder::read(&index, &path) else {
+            let Some(folder) = Folder::read(&index, &path, contexts) else {
                 continue;
             };
             let number = theme.folders.len();
@@ -294,7 +335,7 @@ mod tests {
             ],
         );
         let places = [folder.path().join("a"), folder.path().join("b")];
-        let icons = Icons::load("Mine", &places).unwrap();
+        let icons = Icons::load("Mine", &places, FILES).unwrap();
         (folder, icons)
     }
 
@@ -331,6 +372,17 @@ mod tests {
     }
 
     #[test]
+    fn programs_have_pictures_of_their_own() {
+        let (folder, _) = icons();
+        let places = [folder.path().join("a"), folder.path().join("b")];
+        let icons = Icons::load("Mine", &places, PROGRAMS).unwrap();
+        let find = |name: &str| icons.find(&[name.to_owned()], 32, 1);
+        assert!(find("fubako").is_some() && find("none").is_none());
+        let loose = Theme::loose([folder.path().join("b/Base/32")].into_iter());
+        assert!(loose.find("trash", 32, 1).is_some());
+    }
+
+    #[test]
     fn only_folders_of_the_theme_are_read_and_each_once() {
         let folder = tempfile::tempdir().unwrap();
         let index = "[Icon Theme]\nDirectories=16,16,../out,16/../../out\n[16]\nSize=16\n\
@@ -343,7 +395,7 @@ mod tests {
                 ("out/other.png", ""),
             ],
         );
-        let (theme, _) = Theme::load("Mine", &[folder.path().to_owned()]).unwrap();
+        let (theme, _) = Theme::load("Mine", &[folder.path().to_owned()], FILES).unwrap();
         assert_eq!(theme.folders.len(), 1);
         assert!(theme.find("text", 16, 1).is_some() && theme.find("other", 16, 1).is_none());
     }
@@ -352,7 +404,7 @@ mod tests {
     fn a_theme_that_is_not_there_is_none() {
         let (folder, _) = icons();
         for name in ["Other", "", "..", "../a/Mine"] {
-            assert!(Icons::load(name, &[folder.path().join("a")]).is_none());
+            assert!(Icons::load(name, &[folder.path().join("a")], FILES).is_none());
         }
     }
 

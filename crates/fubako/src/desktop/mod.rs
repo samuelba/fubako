@@ -3,8 +3,9 @@
 pub mod activation;
 pub mod appearance;
 pub mod default;
-pub mod dialog;
+pub mod foreign;
 pub mod launch;
+pub mod portal;
 pub mod service;
 pub mod terminal;
 pub mod transfer;

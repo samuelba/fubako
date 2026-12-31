@@ -314,6 +314,14 @@ async fn a_drop_goes_into_the_folder_it_is_over() {
     let _ = app.update(over(None));
     let drag = app.drag.as_ref().unwrap();
     assert_eq!(drag.zone(), None, "the file is there already");
+    let above = Location::local("/srv");
+    let _ = app.update(Message::DraggedOver(Zone::Crumb(1), Some(above.clone())));
+    let drag = app.drag.as_ref().unwrap();
+    assert_eq!(
+        (drag.zone(), drag.goes_to()),
+        (Some(Zone::Crumb(1)), Some(above))
+    );
+    let _ = app.update(Message::DraggedOver(Zone::Crumb(1), None));
     let _ = app.update(over(Some(Spot::File(1 - sub.unwrap()))));
     let zone = app.drag.as_ref().unwrap().zone();
     assert_eq!(

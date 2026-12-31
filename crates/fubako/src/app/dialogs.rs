@@ -101,6 +101,23 @@ impl App {
                 "Delete",
                 "Cancel",
             ),
+            Confirm::Replace(file, _, end) => (
+                format!("Replace “{}”?", file.label()),
+                match end {
+                    Some(end) => format!(
+                        "It is a link. What it leads to is written instead: “{end}”. What is in \
+                         there now will be lost."
+                    ),
+                    None => format!(
+                        "It is in “{}” already. What is in it now will be lost.",
+                        file.parent()
+                            .map(|it| self.name_of(&it))
+                            .unwrap_or_default()
+                    ),
+                },
+                "Replace",
+                "Cancel",
+            ),
             Confirm::Close(_) => (
                 "Stop and close?".to_owned(),
                 format!(

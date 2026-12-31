@@ -27,6 +27,8 @@ pub enum Zone {
     Files(tab::Id, Spot),
     /// A row of the sidebar, by section and place in it.
     Side(usize, usize),
+    /// A folder of the path bar, by its place on the way.
+    Crumb(usize),
     Tab(tab::Id),
 }
 
@@ -190,6 +192,10 @@ impl App {
             device.propose(None);
             return Task::none();
         };
+        if self.choosing.is_some() {
+            // They are only shown, so whoever drags them is to keep them.
+            return Task::done(Message::Proposed(target, Action::Copy));
+        }
         let (files, asked) = (drag.files.clone(), target.clone());
         Task::perform(work::run(move || usual(&files, &asked)), move |action| {
             Message::Proposed(target.clone(), action.unwrap_or(Action::Copy))
@@ -215,6 +221,9 @@ impl App {
         let files = drag.files;
         if files.is_empty() {
             return Task::none();
+        }
+        if self.choosing.is_some() {
+            return self.reveal(files);
         }
         let request = match action {
             _ if into.is_trash() => Request::Trash(files),

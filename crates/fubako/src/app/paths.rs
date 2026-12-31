@@ -3,6 +3,7 @@
 use fubako_core::{Error, Location, complete, list};
 use iced::{Task, keyboard};
 
+use super::keys::Command;
 use super::tab::Way;
 use super::{App, Message, pathbar};
 use crate::work;
@@ -30,6 +31,9 @@ impl App {
             }
             if self.path.is_none() && self.tab().search().is_some() {
                 return self.end_search();
+            }
+            if self.path.is_none() && self.choosing.is_some() {
+                return self.command(Command::Escape);
             }
         }
         let Some(path) = &mut self.path else {

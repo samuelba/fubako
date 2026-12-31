@@ -16,8 +16,10 @@ pub const TEXT: f32 = 13.0;
 pub const LINE: f32 = 17.0;
 /// The lines a name has in the grid before it is shortened.
 pub const NAME_LINES: usize = 2;
-/// The space between neighbours in the grid.
-const GAP: f32 = 4.0;
+/// The space at least between neighbours in the grid.
+const GAP: f32 = 16.0;
+/// How far the ground of a file in the grid reaches beyond its icon and its name.
+const AROUND: f32 = 6.0;
 /// The space above the icon in the grid.
 const ABOVE: f32 = 8.0;
 /// The space between the icon and the name.
@@ -49,7 +51,7 @@ pub enum Step {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Hit {
     pub position: usize,
-    /// On the icon or name, which can be dragged, rather than in the rest of its row.
+    /// On what can be dragged, rather than in the rest of a row.
     pub solid: bool,
 }
 
@@ -65,10 +67,10 @@ impl Geometry {
         let (columns, cell) = match view.mode {
             Mode::List => (1, Size::new(width, icon + 10.0)),
             Mode::Grid => {
-                let least = (icon + 32.0).max(108.0);
+                let least = (icon + 28.0 + GAP).max(120.0);
                 let columns = (width / least).floor().max(1.0);
                 let name = LINE * NAME_LINES as f32;
-                let height = ABOVE + icon + BETWEEN + name + 8.0;
+                let height = ABOVE + icon + BETWEEN + name + 14.0;
                 (
                     columns as usize,
                     Size::new((width / columns).floor(), height),
@@ -106,18 +108,30 @@ impl Geometry {
         );
         let cell = Rectangle::new(corner, self.cell);
         match self.mode {
-            Mode::Grid => cell.shrink(GAP / 2.0),
+            Mode::Grid => cell.shrink([2.0, GAP / 2.0]),
             Mode::List => cell,
+        }
+    }
+
+    /// What of its place a file in the grid takes with a name of this size: the free space around
+    /// it is the folder's, to click on or to start a rubber band in.
+    pub fn tile(&self, position: usize, name: Size) -> Rectangle {
+        let (cell, icon) = (self.cell(position), self.icon_place(position));
+        let width = (icon.width + 2.0 * AROUND).max(name.width + 2.0 * AROUND);
+        let width = width.min(cell.width);
+        let top = icon.y - AROUND;
+        Rectangle {
+            x: cell.center_x() - width / 2.0,
+            y: top,
+            width,
+            height: icon.y + icon.height + BETWEEN + name.height + 4.0 - top,
         }
     }
 
     pub fn icon_place(&self, position: usize) -> Rectangle {
         let cell = self.cell(position);
         let corner = match self.mode {
-            Mode::Grid => Point::new(
-                cell.center_x() - self.icon / 2.0,
-                cell.y + ABOVE - GAP / 2.0,
-            ),
+            Mode::Grid => Point::new(cell.center_x() - self.icon / 2.0, cell.y + ABOVE),
             Mode::List => Point::new(cell.x + 8.0, cell.center_y() - self.icon / 2.0),
         };
         Rectangle::new(corner, Size::new(self.icon, self.icon))
@@ -128,9 +142,9 @@ impl Geometry {
         let (cell, icon) = (self.cell(position), self.icon_place(position));
         match self.mode {
             Mode::Grid => Rectangle {
-                x: cell.x + 4.0,
+                x: cell.x + AROUND,
                 y: icon.y + icon.height + BETWEEN,
-                width: cell.width - 8.0,
+                width: cell.width - 2.0 * AROUND,
                 height: LINE * NAME_LINES as f32,
             },
             Mode::List => {
@@ -157,7 +171,7 @@ impl Geometry {
         first.min(self.count)..last.min(self.count)
     }
 
-    /// The file at `point`.
+    /// The file whose place `point` is in.
     pub fn at(&self, point: Point, name_end: f32) -> Option<Hit> {
         if point.x < EDGE || point.y < EDGE {
             return None;
@@ -172,17 +186,7 @@ impl Geometry {
             return None;
         }
         let solid = match self.mode {
-            // Between the icons there must be room to start a rubber band.
-            Mode::Grid => {
-                let icon = self.icon_place(position).expand(6.0);
-                let name = self.name_place(position, name_end);
-                let name = Rectangle {
-                    x: name.x + name.width * 0.12,
-                    width: name.width * 0.76,
-                    ..name
-                };
-                icon.contains(point) || name.contains(point)
-            }
+            Mode::Grid => true,
             Mode::List => point.x < EDGE + name_end,
         };
         Some(Hit { position, solid })
@@ -190,8 +194,12 @@ impl Geometry {
 
     /// The files `area` touches.
     pub fn within(&self, area: Rectangle) -> Vec<usize> {
+        let place = |position| match self.mode {
+            Mode::Grid => self.tile(position, Size::new(0.0, LINE)),
+            Mode::List => self.cell(position),
+        };
         self.rows_between(area.y, area.y + area.height)
-            .filter(|position| self.cell(*position).intersects(&area))
+            .filter(|position| place(*position).intersects(&area))
             .collect()
     }
 
@@ -286,13 +294,34 @@ mod tests {
     }
 
     #[test]
-    fn a_full_grid_has_room_for_a_rubber_band() {
+    fn a_full_grid_has_room_between_its_files() {
         let grid = grid(1000);
-        let cell = grid.cell(7);
-        assert!(grid.at(cell.center(), 0.0).unwrap().solid);
-        let beside = Point::new(cell.x + 6.0, cell.y + 20.0);
-        let hit = grid.at(beside, 0.0).unwrap();
-        assert_eq!((hit.position, hit.solid), (7, false));
+        let short = Size::new(30.0, LINE);
+        let (tile, next) = (grid.tile(5, short), grid.tile(6, short));
+        assert!(tile.width < grid.icon + 20.0);
+        assert!(next.x - tile.x - tile.width >= 24.0);
+        let long = Size::new(500.0, 2.0 * LINE);
+        let (tile, next) = (grid.tile(5, long), grid.tile(6, long));
+        assert!(next.x - tile.x - tile.width >= GAP - 1.0);
+        let below = grid.tile(5 + grid.columns, long);
+        assert!(below.y - tile.y - tile.height >= 6.0);
+        for position in [5, 6] {
+            let tile = grid.tile(position, long);
+            assert!(tile.contains(grid.icon_place(position).center()));
+            assert!(tile.contains(grid.name_place(position, 0.0).center()));
+        }
+    }
+
+    #[test]
+    fn a_rubber_band_in_the_free_space_touches_nothing() {
+        let grid = grid(1000);
+        let tile = grid.tile(7, Size::new(0.0, LINE));
+        let beside = Rectangle::new(
+            Point::new(tile.x + tile.width + 2.0, tile.y),
+            Size::new(10.0, tile.height),
+        );
+        assert!(grid.within(beside).is_empty());
+        assert_eq!(grid.within(tile), [7]);
     }
 
     #[test]
@@ -309,16 +338,16 @@ mod tests {
 
     #[test]
     fn the_keyboard_moves_as_seen() {
-        let grid = grid(12);
-        assert_eq!(grid.columns, 5);
-        assert_eq!(grid.step(1, Step::Down), 6);
-        assert_eq!(grid.step(8, Step::Down), 11, "into the shorter last row");
-        assert_eq!(grid.step(10, Step::Down), 10);
+        let grid = grid(11);
+        assert_eq!(grid.columns, 4);
+        assert_eq!(grid.step(1, Step::Down), 5);
+        assert_eq!(grid.step(7, Step::Down), 10, "into the shorter last row");
+        assert_eq!(grid.step(9, Step::Down), 9);
         assert_eq!(grid.step(3, Step::Up), 3);
         assert_eq!(grid.step(4, Step::Right), 5);
-        assert_eq!(grid.step(11, Step::Right), 11);
-        assert_eq!(grid.step(11, Step::PageUp), 1);
-        assert_eq!(grid.step(3, Step::Last), 11);
+        assert_eq!(grid.step(10, Step::Right), 10);
+        assert_eq!(grid.step(10, Step::PageUp), 2);
+        assert_eq!(grid.step(3, Step::Last), 10);
         assert_eq!(list(0).step(0, Step::Last), 0);
     }
 

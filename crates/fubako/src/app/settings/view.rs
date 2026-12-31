@@ -264,8 +264,8 @@ impl App {
     {
         let settings = &self.settings;
         let typing = [
-            ("Go to the first match", Typing::Jump),
             ("Show only matches", Typing::Filter),
+            ("Go to the first match", Typing::Jump),
         ];
         column![
             look.choice(
@@ -553,6 +553,7 @@ where
         installed,
         default,
         cosmic,
+        dialogs,
     } = panel.standing.unwrap_or_default();
     let words = if installed || panel.standing.is_none() {
         "Also when a program shows a file in its folder. What opened them before comes back when \
@@ -568,6 +569,13 @@ where
         can_change.then_some(Edit::Default as fn(bool) -> Edit)
     )]
     .spacing(space::L);
+    content = content.push(look.switch(
+        "Open and save dialogs of other programs",
+        "Programs that ask the desktop for a file, as Chrome does, show Fubako for it. It counts \
+         from your next login on.",
+        dialogs,
+        (known && (installed || dialogs)).then_some(Edit::Dialogs as fn(bool) -> Edit),
+    ));
     if let Some(on) = cosmic {
         content = content.push(look.switch(
             "Stand in for COSMIC Files",

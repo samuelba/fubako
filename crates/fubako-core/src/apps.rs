@@ -1,6 +1,7 @@
 //! The installed programs, and which of them open what.
 
 use std::collections::HashSet;
+use std::path::PathBuf;
 
 use gio::prelude::*;
 
@@ -12,8 +13,32 @@ pub struct App {
     /// The name of its desktop file.
     pub id: String,
     pub name: String,
-    /// Its icon, by name in the icon theme or by path.
-    pub icon: Option<String>,
+    pub icon: Option<Icon>,
+}
+
+/// Where a program's picture is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Icon {
+    /// In the icon theme, under the first of these names it has.
+    Named(Vec<String>),
+    At(PathBuf),
+}
+
+impl Icon {
+    fn of(icon: &gio::Icon) -> Option<Self> {
+        if let Some(file) = icon.downcast_ref::<gio::FileIcon>() {
+            return file.file().path().map(Self::At);
+        }
+        let names = icon.downcast_ref::<gio::ThemedIcon>()?.names();
+        let names = names.iter().map(|name| {
+            // Some give the name of a file.
+            let bare = name
+                .strip_suffix(".png")
+                .or_else(|| name.strip_suffix(".svg"));
+            bare.unwrap_or(name).to_owned()
+        });
+        Some(Self::Named(names.collect()))
+    }
 }
 
 impl App {
@@ -21,10 +46,7 @@ impl App {
         Some(Self {
             id: info.id()?.into(),
             name: info.display_name().into(),
-            icon: info
-                .icon()
-                .and_then(|icon| IconExt::to_string(&icon))
-                .map(Into::into),
+            icon: info.icon().as_ref().and_then(Icon::of),
         })
     }
 }
@@ -111,6 +133,45 @@ pub fn open_address(address: &str, token: Option<&str>) -> Result<()> {
     )?)
 }
 
+/// The programs for a MIME type, and all others.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Choice {
+    /// Those that say they open it or were added to it, the usual one first if there is any.
+    pub listed: Vec<App>,
+    pub others: Vec<App>,
+    /// The first of them is the one files are opened in.
+    pub has_usual: bool,
+}
+
+pub fn choice(content_type: &str) -> Choice {
+    let usual = gio::AppInfo::default_for_type(content_type, false);
+    let has_usual = usual.is_some();
+    let mut known = HashSet::new();
+    let listed: Vec<App> = usual
+        .into_iter()
+        .chain(gio::AppInfo::recommended_for_type(content_type))
+        .filter_map(|info| App::of(&info))
+        .filter(|app| known.insert(app.id.clone()))
+        .collect();
+    let mut others = all();
+    others.retain(|app| !known.contains(&app.id));
+    Choice {
+        listed,
+        others,
+        has_usual,
+    }
+}
+
+/// Adds the program with this `id` to those for a MIME type.
+pub fn add(id: &str, content_type: &str) -> Result<()> {
+    Ok(find(id)?.add_supports_type(content_type)?)
+}
+
+/// Forgets what the user chose for a MIME type, so that the system's choice counts again.
+pub fn reset(content_type: &str) {
+    gio::AppInfo::reset_type_associations(content_type);
+}
+
 /// Makes the program with this `id` the usual one for a MIME type.
 pub fn make_default(id: &str, content_type: &str) -> Result<()> {
     Ok(find(id)?.set_as_default_for_type(content_type)?)
@@ -130,9 +191,31 @@ mod tests {
     }
 
     #[test]
+    fn a_choice_has_each_program_once() {
+        let choice = choice("text/plain");
+        let apps = || choice.listed.iter().chain(&choice.others);
+        let ids: HashSet<&String> = apps().map(|app| &app.id).collect();
+        assert_eq!(ids.len(), apps().count());
+        assert!(!choice.has_usual || !choice.listed.is_empty());
+    }
+
+    #[test]
+    fn icons_are_named_or_at_a_place() {
+        let of = |text: &str| Icon::of(&gio::Icon::for_string(text).unwrap());
+        assert_eq!(of("/opt/a.png"), Some(Icon::At("/opt/a.png".into())));
+        for name in ["org.gnome.Calculator", "org.gnome.Calculator.png"] {
+            let Some(Icon::Named(names)) = of(name) else {
+                panic!("{name}");
+            };
+            assert_eq!(names[0], "org.gnome.Calculator");
+        }
+    }
+
+    #[test]
     fn a_program_that_is_gone_is_told() {
         let id = "no.such.Program.desktop";
         assert_eq!(open_in(id, &[], None), Err(Error::NotFound));
         assert_eq!(make_default(id, "text/plain"), Err(Error::NotFound));
+        assert_eq!(add(id, "text/plain"), Err(Error::NotFound));
     }
 }

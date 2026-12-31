@@ -2,12 +2,12 @@
 
 pub mod compress;
 pub mod connect;
+pub mod kind;
 pub mod open_with;
 pub mod properties;
 pub mod rename;
 mod run;
 
-use fubako_core::apps::App as Program;
 use fubako_core::details::{Amount, Details};
 use fubako_core::ops::Request;
 use fubako_core::{Entry, Error, Location};
@@ -17,6 +17,7 @@ use iced::widget::operation;
 use iced::{Element, Task};
 
 use super::archives::Secret;
+use super::programs::{Choice, Program};
 use super::settings::{self, Panel};
 use super::tab::Way;
 use super::{App, Message};
@@ -34,6 +35,8 @@ pub enum Prompt {
     /// What to do with a file that can be run.
     Run(Box<Entry>),
     Properties(Box<Properties>),
+    /// The programs for a kind of file.
+    Kind(kind::Programs),
     Rename(Box<Rename>),
     Connect(Connect),
     Settings(Box<Panel>),
@@ -48,6 +51,20 @@ pub enum Event {
     Programs(Vec<Program>),
     Search(String),
     Pick(usize),
+    PickProgram(String),
+    /// The programs for a kind of file, and what went wrong with changing them.
+    Choice(Choice, Option<String>),
+    Change(kind::Change),
+    /// The program files of this kind are opened in.
+    Usual(Option<Program>),
+    /// Asks for another.
+    ChangeUsual,
+    /// Works out the checksum.
+    Sum,
+    /// How many bytes were read for it.
+    Summed(u64),
+    SumDone(Result<String, Error>),
+    CopySum,
     Always(bool),
     Run {
         in_terminal: bool,
@@ -89,6 +106,20 @@ impl App {
                 return self.open_file(file);
             }
             (Prompt::Properties(_), Event::Submit) => self.prompt = None,
+            (Prompt::Properties(properties), Event::ChangeUsual) => {
+                let Some((kind, files)) = properties.of_kind() else {
+                    return Task::none();
+                };
+                let (programs, look) = kind::Programs::new(kind, files, self.thumbs.scale);
+                let number = self.show_prompt(Prompt::Kind(programs));
+                let look = look.map(move |event| Message::Prompt(number, event));
+                return Task::batch([look, operation::focus(open_with::search_field())]);
+            }
+            (Prompt::Kind(_), Event::Submit) => return self.leave_prompt(),
+            (Prompt::Kind(programs), event) => {
+                let task = programs.update(event);
+                return task.map(move |event| Message::Prompt(number, event));
+            }
             (Prompt::Properties(properties), event) => {
                 let task = properties.update(event);
                 return task.map(move |event| Message::Prompt(number, event));
@@ -123,6 +154,14 @@ impl App {
         self.prompts
     }
 
+    /// Closes the prompt, or goes back to the one it came from.
+    pub(super) fn leave_prompt(&mut self) -> Task<Message> {
+        match self.prompt.take() {
+            Some(Prompt::Kind(programs)) => self.show_properties(programs.files),
+            _ => Task::none(),
+        }
+    }
+
     /// A key no field in the prompt has taken.
     pub(super) fn prompt_key(&mut self, key: &Key) -> Task<Message> {
         match key {
@@ -132,7 +171,7 @@ impl App {
                     _ => false,
                 };
                 if !editing {
-                    self.prompt = None;
+                    return self.leave_prompt();
                 }
             }
             Key::Named(Named::Enter) => return self.prompt_event(self.prompts, Event::Submit),
@@ -159,6 +198,7 @@ impl App {
             Prompt::OpenWith(open) => open.view(self.palette, send),
             Prompt::Run(entry) => run::view(entry, self.palette, send),
             Prompt::Properties(properties) => properties.view(self, send),
+            Prompt::Kind(programs) => programs.view(self.palette, send),
             Prompt::Rename(rename) => rename.view(self.palette, send),
             Prompt::Connect(connect) => connect.view(&self.settings.servers, self.palette, send),
             Prompt::Settings(panel) => {

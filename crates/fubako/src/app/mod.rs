@@ -3,6 +3,7 @@
 mod actions;
 mod archives;
 mod changes;
+mod choosing;
 mod columns;
 mod connect;
 mod dialogs;
@@ -27,6 +28,7 @@ mod paths;
 mod pointer;
 #[cfg(test)]
 mod preview;
+mod programs;
 mod prompt;
 mod release;
 mod search;
@@ -64,9 +66,10 @@ use iced::keyboard::{self, Modifiers};
 use iced::widget::operation;
 use iced::{Point, Size, Subscription, Task, Theme, event, window};
 
+use crate::chooser::Ask;
 use crate::desktop::transfer::{self, Action, Device};
 use crate::desktop::uri_list::Copied;
-use crate::desktop::{activation, appearance, wayland};
+use crate::desktop::{activation, appearance, foreign, wayland};
 use crate::storage::settings::{Appearance, Settings, Typing};
 use crate::storage::views::{View, Views};
 use crate::storage::window::Geometry as WindowSize;
@@ -74,6 +77,7 @@ use crate::work;
 use actions::Offer;
 use archives::Secret;
 use changes::{Confirm, History, Renaming};
+use choosing::Choosing;
 use dragging::{Dragging, Zone};
 use glance::Glance;
 use jobs::Job;
@@ -85,6 +89,12 @@ use thumbs::Thumbs;
 use typing::Typed;
 
 const MIN_SIZE: Size = Size::new(560.0, 400.0);
+/// The window to choose files in.
+const DIALOG: WindowSize = WindowSize {
+    width: 940.0,
+    height: 640.0,
+    maximized: false,
+};
 const TOAST_ENDS: Duration = Duration::from_secs(5);
 
 /// Opens a window with a tab for each of `locations`, or for home, with `selected` selected in
@@ -94,12 +104,28 @@ pub fn run(
     selected: Vec<Location>,
     token: Option<String>,
 ) -> iced::Result {
-    let geometry = WindowSize::load();
+    let new = move || App::new(locations.clone(), &selected);
+    open(new, WindowSize::load(), token, None)
+}
+
+/// Opens a window to choose files in, and tells what was chosen on the standard output.
+pub fn choose(ask: Ask, token: Option<String>) -> iced::Result {
+    let parent = ask.parent.clone();
+    open(move || App::choosing(ask.clone()), DIALOG, token, parent)
+}
+
+fn open(
+    new: impl Fn() -> (App, Task<Message>) + 'static,
+    geometry: WindowSize,
+    token: Option<String>,
+    parent: Option<String>,
+) -> iced::Result {
     let boot = move || {
-        let (mut app, task) = App::new(locations.clone(), &selected);
+        let (mut app, task) = new();
         app.geometry = geometry;
         app.window = Size::new(geometry.width, geometry.height);
         let raised = token.clone().map_or_else(Task::none, raise);
+        let above = parent.clone().map_or_else(Task::none, put_above);
         let display = window::latest()
             .and_then(|id| window::run(id, wayland::display))
             .map(Message::Display);
@@ -112,7 +138,7 @@ pub fn run(
         let release = Task::done(Message::Release(release::Step::Due));
         (
             app,
-            Task::batch([task, raised, display, thumbs, icons, release]),
+            Task::batch([task, above, raised, display, thumbs, icons, release]),
         )
     };
     iced::application(boot, App::update, App::view)
@@ -133,6 +159,15 @@ pub fn run(
             ..window::Settings::default()
         })
         .run()
+}
+
+/// Puts the new window above the one that asked for it.
+fn put_above(parent: String) -> Task<Message> {
+    let above = window::latest().and_then(move |id| {
+        let parent = parent.clone();
+        window::run(id, move |window| foreign::set_parent(window, &parent))
+    });
+    above.discard()
 }
 
 /// Brings the new window to the front with the launcher's activation `token`.
@@ -172,6 +207,8 @@ pub enum Message {
     PanesSettled,
     Go(Location),
     OpenTab(Location),
+    /// Shows a folder in the other pane.
+    OpenAcross(Location),
     Path(pathbar::Event),
     /// What to look for, as typed so far.
     SearchTyped(String),
@@ -278,6 +315,8 @@ pub enum Message {
     RemoveDevice(String),
     /// Asks for the address of a server.
     ConnectTo,
+    /// Something about what is chosen for another program.
+    Choosing(choosing::Event),
 }
 
 #[derive(Debug, Clone)]
@@ -335,6 +374,8 @@ pub struct App {
     geometry: WindowSize,
     /// The size of the window as it is, also when it is maximized.
     window: Size,
+    /// What the window is to choose for another program, if that is what it is for.
+    choosing: Option<Choosing>,
     /// The way to other windows, once there is one.
     device: Option<Device>,
     drag: Option<Dragging>,
@@ -391,6 +432,14 @@ fn special_folders() -> HashMap<Location, Art> {
 
 impl App {
     fn new(locations: Vec<Location>, selected: &[Location]) -> (Self, Task<Message>) {
+        Self::begin_with(None, locations, selected)
+    }
+
+    fn begin_with(
+        choosing: Option<Choosing>,
+        locations: Vec<Location>,
+        selected: &[Location],
+    ) -> (Self, Task<Message>) {
         let home = Place::Home
             .location()
             .unwrap_or_else(|| Location::local("/"));
@@ -428,6 +477,7 @@ impl App {
             toasts: 0,
             geometry: WindowSize::default(),
             window: MIN_SIZE,
+            choosing,
             device: None,
             drag: None,
             copied: None,
@@ -468,6 +518,9 @@ impl App {
     }
 
     fn title(&self) -> String {
+        if let Some(choosing) = &self.choosing {
+            return choosing.title();
+        }
         self.title_of(self.tab())
     }
 
@@ -551,6 +604,7 @@ impl App {
                 Task::none()
             }
             Message::Release(step) => self.update_release(step),
+            Message::Choosing(event) => self.update_choosing(event),
             Message::DesktopChanged(standing, error) => self.desktop_changed(standing, error),
             Message::Glanced(number, content) => {
                 self.glance_found(number, content);
@@ -642,6 +696,7 @@ impl App {
             Message::CloseTab(id) => return self.close_tab(id),
             Message::Go(location) => return self.go(location, Way::To),
             Message::OpenTab(location) => return self.open_tab_behind(location),
+            Message::OpenAcross(location) => return self.open_across(location),
             Message::Path(event) => {
                 if let Some(path) = &mut self.path {
                     return path.update(event).map(Message::Path);
@@ -730,7 +785,7 @@ impl App {
             Message::AnswerForAll(id, all) => self.answer_for_all(id, all),
             Message::Remedied(id, remedy) => self.remedy(id, remedy),
             Message::Confirmed => return self.confirmed(),
-            Message::Dismissed => self.dismiss(),
+            Message::Dismissed => return self.dismiss(),
             Message::NameEdited(name) => self.name_edited(name),
             Message::NameDone => return self.finish_rename(),
             Message::SearchTyped(text) => return self.search_typed(text),
@@ -750,10 +805,11 @@ impl App {
     }
 
     /// Closes the dialog on top, unless it is one that an operation waits for.
-    fn dismiss(&mut self) {
-        if self.confirm.take().is_none() {
-            self.prompt = None;
+    fn dismiss(&mut self) -> Task<Message> {
+        if self.confirm.take().is_some() {
+            return Task::none();
         }
+        self.leave_prompt()
     }
 
     fn command(&mut self, command: Command) -> Task<Message> {
@@ -786,6 +842,7 @@ impl App {
             | Command::SwitchPane
             | Command::CopyAcross
             | Command::MoveAcross => return self.tab_command(command),
+            Command::Settings if self.choosing.is_some() => {}
             Command::Settings => return self.show_settings(settings::Section::Appearance),
             Command::NewWindow => return self.open_window(&self.tab().location().clone()),
             Command::Quit => {
@@ -846,6 +903,8 @@ impl App {
                     self.end_typing();
                 } else if self.tab().search().is_some() {
                     return self.end_search();
+                } else if self.choosing.is_some() {
+                    return self.command(Command::Quit);
                 } else {
                     self.tab_mut().folder.clear_selection();
                 }

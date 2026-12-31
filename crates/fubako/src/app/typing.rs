@@ -1,4 +1,4 @@
-//! Finding a file in the folder by typing its name.
+//! Finding files in the folder by typing a few letters of their names.
 
 use std::time::Duration;
 
@@ -21,6 +21,18 @@ pub(super) struct Typed {
     pub letters: u64,
 }
 
+impl Typed {
+    /// How many files match, and which of them the keyboard is at if the others show too.
+    pub fn count(&self, typing: Typing) -> String {
+        match (self.matches.len(), typing) {
+            (0, _) => "nothing here".to_owned(),
+            (1, _) => "1 match".to_owned(),
+            (found, Typing::Filter) => format!("{found} matches"),
+            (found, Typing::Jump) => format!("{} of {found}", self.at + 1),
+        }
+    }
+}
+
 impl App {
     /// Looks for `text` among the names of this folder, and nowhere else.
     pub(super) fn type_name(&mut self, text: String) -> Task<Message> {
@@ -39,6 +51,9 @@ impl App {
         if let Some(first) = matches.first() {
             folder.pick(*first, Pick::Only);
             folder.reveal(*first);
+        }
+        if let Some(choosing) = &mut self.choosing {
+            choosing.typed &= matches.is_empty();
         }
         self.typed = Some(Typed {
             text,
@@ -63,10 +78,11 @@ impl App {
         }
     }
 
-    /// Moves the keyboard; between the matches while a name is typed.
+    /// Moves the keyboard; from match to match while a name is typed that all files stay for.
     pub(super) fn step(&mut self, step: geometry::Step, extend: bool) {
         use geometry::Step;
-        if let Some(typed) = &mut self.typed
+        if self.settings.typing == Typing::Jump
+            && let Some(typed) = &mut self.typed
             && !typed.matches.is_empty()
             && let Step::Up | Step::Down = step
         {
@@ -81,6 +97,7 @@ impl App {
         }
         self.leave_typing();
         self.tab_mut().folder.step(step, extend);
+        self.take_name();
     }
 
     /// Finds the matches again after the files moved.

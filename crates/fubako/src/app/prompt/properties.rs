@@ -1,18 +1,20 @@
 //! Shows what there is to know about files, and changes who may do what with them.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use fubako_core::details::{self, Amount, Details};
 use fubako_core::entry::{describe, plain};
-use fubako_core::{Entry, Error, Location, list};
+use fubako_core::{Entry, Error, Location, apps, list};
 use fubako_ui::icon::Icon;
 use fubako_ui::{Palette, space, widget};
 use futures::channel::mpsc;
 use gio::prelude::CancellableExt as _;
-use iced::widget::{Column, checkbox, column, container, row, text};
+use iced::widget::{Column, button, checkbox, column, container, row, text};
 use iced::{Alignment, Element, Length, Task};
 
 use super::Event;
+use crate::app::programs::{self, Program};
 use crate::app::{App, Message, format, style};
 use crate::work;
 
@@ -29,8 +31,26 @@ pub struct Properties {
     amount: Amount,
     /// All is counted.
     counted: bool,
+    /// The program that opens files of this kind.
+    usual: Option<Program>,
+    /// It is known, even if there is none.
+    usual_known: bool,
+    sum: Sum,
     error: Option<String>,
     cancellable: gio::Cancellable,
+    /// The pixels to a unit of the window.
+    scale: f32,
+}
+
+/// The checksum, which is only worked out when it is asked for.
+#[derive(Debug, Default)]
+enum Sum {
+    #[default]
+    Unasked,
+    /// After this many bytes.
+    Counting(u64),
+    Known(String),
+    Copied(String),
 }
 
 impl Drop for Properties {
@@ -40,15 +60,19 @@ impl Drop for Properties {
 }
 
 impl Properties {
-    pub fn new(files: Vec<Location>) -> Self {
+    pub fn new(files: Vec<Location>, scale: f32) -> Self {
         Self {
             files,
             entry: None,
             details: None,
             amount: Amount::default(),
             counted: false,
+            usual: None,
+            usual_known: false,
+            sum: Sum::default(),
             error: None,
             cancellable: gio::Cancellable::new(),
+            scale,
         }
     }
 
@@ -84,7 +108,31 @@ impl Properties {
 
     pub fn update(&mut self, event: Event) -> Task<Event> {
         match event {
-            Event::Entry(Ok(entry)) => self.entry = Some(entry),
+            Event::Entry(Ok(entry)) => {
+                self.entry = Some(entry);
+                return self.find_usual();
+            }
+            Event::Usual(usual) => {
+                self.usual = usual;
+                self.usual_known = true;
+            }
+            Event::Sum => return self.add_up(),
+            Event::Summed(bytes) => {
+                if let Sum::Counting(before) = &mut self.sum {
+                    *before = bytes;
+                }
+            }
+            Event::SumDone(Ok(sum)) => self.sum = Sum::Known(sum),
+            Event::SumDone(Err(error)) => {
+                self.sum = Sum::Unasked;
+                self.error = Some(error.to_string());
+            }
+            Event::CopySum => {
+                if let Sum::Known(sum) | Sum::Copied(sum) = std::mem::take(&mut self.sum) {
+                    self.sum = Sum::Copied(sum.clone());
+                    return iced::clipboard::write(sum);
+                }
+            }
             Event::Details(Ok(details)) => {
                 let before = self.details.as_ref().map(|details| details.identity);
                 if before.is_some_and(|before| before != details.identity) {
@@ -108,6 +156,49 @@ impl Properties {
             _ => {}
         }
         Task::none()
+    }
+
+    /// The kind of the file and the file, if it is one that programs open.
+    pub fn of_kind(&self) -> Option<(Arc<str>, Vec<Location>)> {
+        let entry = self.entry.as_ref().filter(|entry| !entry.is_folder())?;
+        let broken = entry.link.as_ref().is_some_and(|link| link.broken);
+        (!broken && entry.trashed.is_none())
+            .then(|| (entry.content_type.clone(), self.files.clone()))
+    }
+
+    fn find_usual(&self) -> Task<Event> {
+        let (Some((kind, _)), scale) = (self.of_kind(), self.scale) else {
+            return Task::none();
+        };
+        let usual = work::run(move || {
+            let mut apps = apps::for_types(&[&kind]);
+            apps.truncate(1);
+            programs::dress(apps, scale).pop()
+        });
+        Task::perform(usual, |usual| Event::Usual(usual.flatten()))
+    }
+
+    fn add_up(&mut self) -> Task<Event> {
+        let ([file], Sum::Unasked) = (self.files.as_slice(), &self.sum) else {
+            return Task::none();
+        };
+        self.sum = Sum::Counting(0);
+        self.error = None;
+        let (file, cancellable) = (file.clone(), self.cancellable.clone());
+        let (sender, receiver) = mpsc::unbounded();
+        let done = work::run(move || {
+            let mut told = Instant::now();
+            details::checksum(&file, &cancellable, |bytes| {
+                if told.elapsed() >= PAUSE {
+                    told = Instant::now();
+                    let _ = sender.unbounded_send(Event::Summed(bytes));
+                }
+            })
+        });
+        let done = Task::perform(done, |sum| {
+            Event::SumDone(sum.unwrap_or(Err(Error::Cancelled)))
+        });
+        Task::batch([Task::stream(receiver), done])
     }
 
     fn change_mode(&mut self, bits: u32, set: bool) -> Task<Event> {
@@ -152,13 +243,11 @@ impl Properties {
         let facts = self.facts().into_iter().map(|(label, value)| {
             let value = plain(&value).into_owned();
             let color = widget::distinct(palette.text, &value);
-            row![
-                text(label).size(13).color(palette.muted).width(LABEL),
-                text(value).size(13).color(color).width(Length::Fill),
-            ]
-            .spacing(space::S)
-            .into()
+            fact(label, text(value).size(13).color(color), palette)
         });
+        let facts = facts
+            .chain(self.program(palette, send))
+            .chain(self.checksum(palette, send));
         let mut content =
             column![heading, Column::with_children(facts).spacing(space::S)].spacing(space::L);
         if let Some(permissions) = self.permissions(palette, send) {
@@ -172,6 +261,67 @@ impl Properties {
         content
             .push(container(close).width(Length::Fill).align_x(Alignment::End))
             .into()
+    }
+
+    /// What files of this kind are opened in, with a way to change it.
+    fn program<'a>(
+        &self,
+        palette: Palette,
+        send: impl Fn(Event) -> Message + Copy + 'static,
+    ) -> Option<Element<'a, Message>> {
+        self.of_kind().filter(|_| self.usual_known)?;
+        let (picture, name) = match &self.usual {
+            Some(usual) => (Some(usual.picture(18.0, palette)), usual.name.clone()),
+            None => (None, "No program yet".to_owned()),
+        };
+        let color = widget::distinct(palette.text, &name);
+        let name = text(name).size(13).color(color).width(Length::Fill);
+        let change = small_button("Change…", palette, send(Event::ChangeUsual));
+        let content = row![picture, name, change]
+            .spacing(space::S)
+            .align_y(Alignment::Center);
+        Some(fact("Opens with", content, palette))
+    }
+
+    fn checksum<'a>(
+        &self,
+        palette: Palette,
+        send: impl Fn(Event) -> Message + Copy + 'static,
+    ) -> Option<Element<'a, Message>> {
+        let entry = self.entry.as_ref().filter(|entry| !entry.is_folder())?;
+        let content: Element<'a, Message> = match &self.sum {
+            Sum::Unasked => small_button("Calculate", palette, send(Event::Sum)),
+            Sum::Counting(bytes) => {
+                #[allow(clippy::cast_precision_loss)] // as good as it shows
+                let share = 100.0 * *bytes as f64 / entry.size.unwrap_or(0).max(1) as f64;
+                let words = format!("Calculating… {:.0} %", share.min(100.0));
+                let color = widget::distinct(palette.text, &words);
+                text(words).size(13).color(color).into()
+            }
+            Sum::Known(sum) | Sum::Copied(sum) => {
+                let color = widget::distinct(palette.text, sum);
+                let digits = text(sum.clone())
+                    .size(12)
+                    .font(iced::Font::MONOSPACE)
+                    .color(color)
+                    .width(Length::Fill)
+                    .wrapping(text::Wrapping::Glyph);
+                let (icon, label) = if matches!(self.sum, Sum::Copied(_)) {
+                    (Icon::Done, "Copied")
+                } else {
+                    (Icon::Copy, "Copy")
+                };
+                let copy = send(Event::CopySum);
+                row![
+                    digits,
+                    widget::small_icon_button(icon, label, palette, Some(copy))
+                ]
+                .spacing(space::S)
+                .align_y(Alignment::Center)
+                .into()
+            }
+        };
+        Some(fact("SHA-256", content, palette))
     }
 
     fn facts(&self) -> Vec<(&'static str, String)> {
@@ -271,6 +421,28 @@ impl Properties {
     }
 }
 
+fn fact<'a>(
+    label: &'a str,
+    value: impl Into<Element<'a, Message>>,
+    palette: Palette,
+) -> Element<'a, Message> {
+    row![
+        text(label).size(13).color(palette.muted).width(LABEL),
+        container(value).width(Length::Fill),
+    ]
+    .spacing(space::S)
+    .align_y(Alignment::Center)
+    .into()
+}
+
+fn small_button(label: &str, palette: Palette, on_press: Message) -> Element<'_, Message> {
+    button(text(label).size(13).color(palette.text))
+        .padding([2.0, space::S])
+        .style(widget::ghost(palette, Some(palette.surface[2])))
+        .on_press(on_press)
+        .into()
+}
+
 fn look_closer(file: Location) -> Task<Event> {
     let details = work::run(move || details::details(&file));
     Task::perform(details, |details| {
@@ -284,7 +456,7 @@ mod tests {
 
     #[test]
     fn the_size_says_what_was_counted() {
-        let mut properties = Properties::new(vec![Location::local("/srv")]);
+        let mut properties = Properties::new(vec![Location::local("/srv")], 1.0);
         assert_eq!(properties.size(), "0 bytes so far…");
         let amount = Amount {
             files: 2,
@@ -304,7 +476,7 @@ mod tests {
 
     #[test]
     fn permissions_of_a_file_that_was_replaced_cannot_be_changed() {
-        let mut properties = Properties::new(vec![Location::local("/srv/a")]);
+        let mut properties = Properties::new(vec![Location::local("/srv/a")], 1.0);
         let details = |number| Details {
             mode: Some(0o600),
             may_change: true,

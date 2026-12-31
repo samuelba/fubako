@@ -136,7 +136,7 @@ pub fn ghost(
 
 /// A labeled button for the choice most will take.
 pub fn accent_button<'a, Message: Clone + 'a>(
-    label: &'a str,
+    label: impl iced::widget::text::IntoFragment<'a>,
     palette: Palette,
     on_press: Message,
 ) -> Element<'a, Message> {
@@ -154,7 +154,7 @@ pub fn danger_button<'a, Message: Clone + 'a>(
 }
 
 fn filled_button<'a, Message: Clone + 'a>(
-    label: &'a str,
+    label: impl iced::widget::text::IntoFragment<'a>,
     fill: Color,
     on_fill: Color,
     on_press: Message,
@@ -180,22 +180,28 @@ fn filled_button<'a, Message: Clone + 'a>(
         .into()
 }
 
-/// A labeled button for a choice beside the main one.
+/// A labeled button for a choice beside the main one, if it is possible now.
 pub fn secondary_button<'a, Message: Clone + 'a>(
     label: impl iced::widget::text::IntoFragment<'a>,
     palette: Palette,
-    on_press: Message,
+    on_press: impl Into<Option<Message>>,
 ) -> Element<'a, Message> {
+    let on_press = on_press.into();
+    let color = if on_press.is_some() {
+        palette.text
+    } else {
+        mix(palette.background, palette.muted, 0.6)
+    };
     button(container(text(label).size(14)).center_y(Length::Fill))
         .height(CONTROL)
         .padding([0.0, space::M])
-        .on_press(on_press)
+        .on_press_maybe(on_press)
         .style(move |_, status| button::Style {
             background: Some(Background::Color(match status {
                 button::Status::Hovered => palette.surface[2],
                 _ => palette.surface[1],
             })),
-            text_color: palette.text,
+            text_color: color,
             border: Border {
                 color: palette.border,
                 width: 1.0,

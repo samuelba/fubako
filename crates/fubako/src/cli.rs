@@ -4,6 +4,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use fubako_core::{Location, complete};
 
 /// A file manager for Linux
+#[allow(clippy::struct_excessive_bools)] // each is a flag of its own
 #[derive(Debug, Parser)]
 #[command(
     name = "fubako",
@@ -22,6 +23,12 @@ pub struct Cli {
     /// Answers other programs over D-Bus; the bus starts this
     #[arg(long, hide = true, exclusive = true)]
     pub service: bool,
+    /// Asks for files for the desktop's portal; the bus starts this
+    #[arg(long, hide = true, exclusive = true)]
+    pub portal: bool,
+    /// Asks for files for another program, as its input says; for Fubako itself
+    #[arg(long, hide = true, exclusive = true)]
+    pub choose: bool,
     #[command(subcommand)]
     pub request: Option<Request>,
 }

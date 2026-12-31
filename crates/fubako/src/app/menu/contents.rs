@@ -3,7 +3,6 @@
 //! for what was clicked are left out.
 
 use fubako_archive::Format;
-use fubako_core::apps::App as Program;
 use fubako_core::devices::Device;
 use fubako_core::entry::plain;
 use fubako_core::sort::{Sort, SortBy};
@@ -13,6 +12,7 @@ use fubako_sync::Status;
 use fubako_ui::icon::Icon;
 
 use super::super::keys::Command;
+use super::super::programs::Program;
 use super::super::sync::{Event as Sync, Synced};
 use super::super::{Message, sidebar};
 use super::{Does, Entry, Item};
@@ -75,6 +75,7 @@ impl Groups {
 fn entry(icon: Icon, label: &str, does: Does) -> Entry {
     Entry {
         icon: Some(icon),
+        program: None,
         label: label.to_owned(),
         keys: "",
         does,
@@ -139,6 +140,21 @@ fn actions(facts: &Facts<'_>, fits: impl Fn(&Action) -> bool) -> Vec<Option<Entr
     fitting
         .filter(|(_, action)| fits(action))
         .map(|(index, action)| Some(sends(Icon::Play, &action.name, Message::Act(index)).bare()))
+        .collect()
+}
+
+/// The same menu for a window that has only one pane.
+pub fn without_panes(items: Vec<Item>) -> Vec<Item> {
+    let for_panes = |entry: &Entry| match &entry.does {
+        Does::Send(message) => matches!(
+            **message,
+            Message::OpenAcross(_) | Message::Command(Command::TogglePanes)
+        ),
+        _ => false,
+    };
+    let items = items.into_iter();
+    items
+        .filter(|item| !matches!(item, Item::Entry(entry) if for_panes(entry)))
         .collect()
 }
 
@@ -245,7 +261,7 @@ pub fn for_files(files: &[&File], facts: &Facts<'_>) -> Vec<Item> {
 }
 
 /// The ways to open `files`, which may be `listed` from other folders.
-fn opening(files: &[&File], listed: bool) -> [Option<Entry>; 5] {
+fn opening(files: &[&File], listed: bool) -> [Option<Entry>; 6] {
     let only = match files {
         [only] => Some(*only),
         _ => None,
@@ -260,6 +276,10 @@ fn opening(files: &[&File], listed: bool) -> [Option<Entry>; 5] {
             "Ctrl+Enter",
             Command::OpenInTab,
         )),
+        folder.map(|folder| {
+            let message = Message::OpenAcross(folder.destination().clone());
+            sends(Icon::DualPane, "Open in Other Pane", message)
+        }),
         folder.map(|folder| {
             let message = Message::OpenWindow(folder.destination().clone());
             sends(Icon::External, "Open in New Window", message)
@@ -447,7 +467,10 @@ fn looking() -> Vec<Item> {
 pub fn programs(programs: &[Program], files: &[Location]) -> Vec<Item> {
     let open = |program: &Program| {
         let message = Message::OpenIn(program.id.clone(), program.name.clone(), files.to_vec());
-        Some(sends(Icon::Package, &program.name, message).bare())
+        Some(Entry {
+            program: Some(program.clone()),
+            ..sends(Icon::Package, &program.name, message)
+        })
     };
     let other = command(Icon::More, "Other Program…", "", Command::OpenWith).bare();
     Groups::default()
@@ -485,6 +508,7 @@ pub fn for_place(place: &Location, is_bookmark: bool, device: Option<&Device>) -
         .with([
             to(Icon::FolderOpen, "Open", Message::Go),
             to(Icon::Plus, "Open in New Tab", Message::OpenTab),
+            to(Icon::DualPane, "Open in Other Pane", Message::OpenAcross),
             to(Icon::External, "Open in New Window", Message::OpenWindow),
         ])
         .with([

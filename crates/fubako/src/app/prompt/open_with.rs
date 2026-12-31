@@ -2,18 +2,17 @@
 
 use std::sync::Arc;
 
-use fubako_core::apps::App as Program;
 use fubako_core::{Location, entry, fold};
 use fubako_ui::icon::Icon;
 use fubako_ui::{Palette, space, widget};
-use iced::widget::{Column, Id, button, checkbox, column, operation, scrollable, text, text_input};
+use iced::widget::{Column, Id, checkbox, column, operation, scrollable, text_input};
 use iced::{Element, Length, Task};
 
 use super::Event;
 use crate::app::dialogs::dialog;
+use crate::app::programs::{Program, ROW};
 use crate::app::{Message, format, style};
 
-const ROW: f32 = 30.0;
 const HEIGHT: f32 = 270.0;
 
 #[derive(Debug)]
@@ -95,16 +94,8 @@ impl OpenWith {
             .style(style::input(palette, false));
         let found = self.found();
         let rows = found.iter().enumerate().map(|(index, program)| {
-            let color = widget::distinct(palette.text, &program.name);
-            let name = text(program.name.clone()).size(13).color(color);
-            let chosen = (index == self.at).then_some(palette.surface[2]);
-            button(name.wrapping(text::Wrapping::None))
-                .width(Length::Fill)
-                .height(ROW)
-                .padding([6.0, space::S])
-                .style(widget::ghost(palette, chosen))
-                .on_press(send(Event::Pick(index)))
-                .into()
+            let pick = send(Event::Pick(index));
+            program.row(None, index == self.at, palette, pick)
         });
         let programs = scrollable(Column::with_children(rows).padding([0.0, space::S]))
             .id(list())
@@ -152,15 +143,12 @@ mod tests {
 
     #[test]
     fn a_search_narrows_the_programs_down() {
-        let program = |name: &str| Program {
-            id: format!("{name}.desktop"),
-            name: name.to_owned(),
-            icon: None,
-        };
         let mut open = OpenWith::new(vec![Location::local("/a")], None);
-        assert_eq!(open.chosen(), None);
+        assert!(open.chosen().is_none());
         open.update(Event::Programs(
-            ["Éditeur", "Files", "Text Editor"].map(program).into(),
+            ["Éditeur", "Files", "Text Editor"]
+                .map(Program::named)
+                .into(),
         ));
         let _ = open.step(9);
         assert_eq!(open.chosen().unwrap().name, "Text Editor");
@@ -169,6 +157,6 @@ mod tests {
         let _ = open.step(1);
         assert_eq!(open.chosen().unwrap().name, "Text Editor");
         open.update(Event::Search("nothing".to_owned()));
-        assert_eq!(open.chosen(), None);
+        assert!(open.chosen().is_none());
     }
 }

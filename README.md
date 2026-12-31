@@ -12,7 +12,7 @@
 
 Fubako (文箱, a lacquered box for letters and documents) is a file manager for Linux, made for
 COSMIC, GNOME and KDE on Wayland. Click through the path or type it with completion. Start typing
-in a folder, and it jumps to the file in *that* folder instead of searching all of them.
+in a folder, and it shows the matching files of *that* folder instead of searching all of them.
 
 ![Fubako's window: places, bookmarks and devices on the left, a folder of files with thumbnails and the sync status of each in the middle, and a preview of the selected photo on the right](docs/screenshots/window.webp)
 
@@ -55,6 +55,17 @@ COSMIC always starts its own file manager for that last part. **Stand in for COS
 script named `cosmic-files` in `~/.local/bin` that starts Fubako instead. It is off unless you turn
 it on, never replaces a file that is there, and needs `~/.local/bin` to come first on the `PATH`.
 
+### File dialogs
+
+**Settings → Default App → Open and save dialogs of other programs** makes Fubako the window in
+which others open and save files. It is off unless you turn it on, and counts from your next login
+on. Turning it off, `fubako default unset` and uninstalling bring back the dialogs from before.
+It was tested with version 1.22 of `xdg-desktop-portal`; old ones may not look for it.
+
+It works for programs that ask the desktop's portal, such as Chrome and everything from Flathub.
+Firefox does so with `widget.use-xdg-desktop-portal.file-picker` set to `1` in `about:config`.
+Programs that bring their own dialog, as many GTK ones do, go on using it.
+
 ### Updates
 
 Once a day, Fubako asks GitHub whether there is a new release, and an hour later again if there was
@@ -67,10 +78,11 @@ no answer. When there is one, a notice offers
 | | |
 |---|---|
 | **Path** | Breadcrumbs that turn into a text field with Ctrl+L, a click beside them, or by typing `/` or `~`. It completes names, knows `~`, `$HOME` and addresses such as `smb://nas/photos`, and Tab accepts. The path of a file opens its folder and selects it. |
-| **Typing** | Jumps to the first file whose name matches, in this folder only. ↑ and ↓ go through the others, Enter opens, Esc ends it. A setting shows only the matching files instead. |
+| **Typing** | Shows only the files whose names match, in this folder only. A few letters are enough: `anrp` finds `annual report.pdf`. Enter opens, Esc ends it. A setting jumps from match to match among all files instead. |
 | **Search** | Ctrl+F looks through the folder and everything below it, and shows what it finds as it goes. |
-| **Views** | Icons or a list, tabs, and two panes with F3. Each folder keeps the look you gave it. |
-| **Files** | Copying, moving and deleting run in the background, with progress, and ask what to do when a name is taken. Copying, moving, renaming and the trash can be undone. Select several files and press F2 to rename them all, with a preview of the new names. |
+| **Views** | Icons or a list, tabs, and two panes with F3 or **Open in Other Pane**. Each folder keeps the look you gave it. |
+| **Files** | Copying, moving and deleting run in the background, with progress, and ask what to do when a name is taken. Drop files on a folder, a tab, the sidebar or a part of the path. Copying, moving, renaming and the trash can be undone. Select several files and press F2 to rename them all, with a preview of the new names. |
+| **Properties** | Alt+Enter shows size, dates and permissions, calculates the SHA-256 checksum, and sets the program that opens files of this kind. |
 | **Preview** | Space shows the selected file: pictures, text with colors, Markdown, music tags, what is in an archive, how large a folder is, and the thumbnails of videos, PDFs and documents. |
 | **Archives** | Compress to zip, 7z or tar, with a password for the first two. Extract here or to a folder, also RAR, ISO and others if a program for them is installed. |
 | **Network** | Windows shares, SFTP, WebDAV and FTP, with the login kept in the keyring if you like. Drives and phones are in the sidebar. |
@@ -89,7 +101,7 @@ and from other programs.
 | Key | Does |
 |---|---|
 | Ctrl+L, `/`, `~` | Type a path |
-| Any letter | Jump to a file in this folder |
+| Any letter | Show the matching files of this folder |
 | Ctrl+F | Search below this folder |
 | Space | Preview |
 | Alt+← → ↑, Backspace | Back, forward, up |
@@ -98,6 +110,7 @@ and from other programs.
 | Ctrl+Tab, Alt+1 … 9 | Go to another tab |
 | Ctrl+Enter | Open in a tab |
 | F3, F6 | Two panes, go to the other one |
+| F5, Ctrl+R | Reload |
 | Ctrl+1, Ctrl+2 | Icons, list |
 | Ctrl++, Ctrl+−, Ctrl+0 | Larger, smaller, as before |
 | Ctrl+H | Hidden files |

@@ -12,7 +12,7 @@ use super::dragging::Zone;
 use super::jobs::Purpose;
 use super::keys::Command;
 use super::splitter::{self, Colors};
-use super::tab::{self, Tab};
+use super::tab::{self, Tab, Way};
 use super::{App, Message, drops};
 use crate::storage::views::Mode;
 
@@ -86,6 +86,9 @@ impl App {
 
     /// Opens a second pane with the same folder, or closes the pane not in use.
     pub(super) fn toggle_panes(&mut self) -> Task<Message> {
+        if self.choosing.is_some() {
+            return Task::none();
+        }
         if self.other.is_some() {
             let right = self.tab().right;
             let ids: Vec<tab::Id> = self
@@ -100,15 +103,31 @@ impl App {
                     .collect::<Vec<_>>(),
             );
         }
-        let location = self.tab().location().clone();
+        let task = self.open_pane(self.tab().location().clone());
+        self.switch_pane();
+        task
+    }
+
+    /// Opens a second pane on the right with a folder; the first stays in use.
+    fn open_pane(&mut self, location: Location) -> Task<Message> {
         self.behind = self.tabs.len();
         let task = self.open_tab_behind(location);
+        self.behind = 0;
         let last = self.tabs.len() - 1;
         for (index, tab) in self.tabs.iter_mut().enumerate() {
             tab.right = index == last;
         }
-        self.show_tab(last);
+        self.other = Some(self.tabs[last].id);
         task
+    }
+
+    /// Shows a folder in the pane not in use, and opens that if there is none.
+    pub(super) fn open_across(&mut self, location: Location) -> Task<Message> {
+        match self.other {
+            _ if self.choosing.is_some() => self.go(location, Way::To),
+            Some(other) => self.go_in(other, location, Way::To),
+            None => self.open_pane(location),
+        }
     }
 
     /// Where the files selected can be sent to: the folder in the other pane, if it is in view.
@@ -258,7 +277,6 @@ mod tests {
     use crate::app::folder::Pick;
     use crate::app::folder::tests::entry;
     use crate::app::preview::demo;
-    use crate::app::tab::Way;
 
     fn at(path: &str) -> Location {
         Location::local(path)
@@ -374,6 +392,21 @@ mod tests {
         let _ = app.go(Location::from_uri("trash:///").unwrap(), Way::To);
         let _ = app.command(Command::SwitchPane);
         assert_eq!(app.across(), None);
+    }
+
+    #[tokio::test]
+    async fn a_folder_opens_in_the_other_pane() {
+        let mut app = demo(Palette::DARK);
+        let _ = app.update(Message::OpenAcross(at("/b")));
+        assert_eq!(shown(&app), ("/srv/documents".into(), Some("/b".into())));
+        assert!(!app.tab().right && app.other_tab().unwrap().right);
+        let _ = app.update(Message::OpenAcross(at("/c")));
+        assert_eq!(shown(&app), ("/srv/documents".into(), Some("/c".into())));
+        assert_eq!(app.tabs.len(), 2);
+        app.tab_mut().folder.pick(0, Pick::Only);
+        let _ = app.open_menu(Point::ORIGIN, false);
+        let menu = format!("{:?}", app.menu.as_ref().unwrap().items());
+        assert!(menu.contains("Open in Other Pane"));
     }
 
     #[tokio::test]

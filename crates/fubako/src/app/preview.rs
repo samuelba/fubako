@@ -10,20 +10,25 @@ use fubako_core::details::Amount;
 use fubako_core::entry::Link;
 use fubako_core::ops::{Conflict, Request, Trouble};
 use fubako_core::search::Outcome;
+use fubako_core::sieve::Rule;
 use fubako_core::thumbs::Picture;
 use fubako_core::{Entry, Error, Location};
-use fubako_ui::Palette;
+use fubako_ui::art::Art;
+use fubako_ui::{Palette, Scheme};
 use iced::{Point, Size};
 
+use super::changes::Confirm;
 use super::folder::Pick;
 use super::folder::tests::entry;
 use super::glance::{self, Content};
 use super::jobs::{self, Job, Purpose, Question};
 use super::keys::Command;
+use super::programs::{Choice, Program};
 use super::prompt::{self, Prompt};
 use super::tab::{self, Found};
 use super::thumbs::Thumb;
-use super::{App, Message, menu, pathbar, sidebar, style};
+use super::{App, Message, menu, pathbar, sidebar};
+use crate::chooser::{Ask, Extra, Filter, What};
 use crate::storage::views::Mode;
 
 pub const WINDOW: Size = Size::new(1180.0, 760.0);
@@ -94,9 +99,16 @@ fn files(folder: &Location) -> Vec<Entry> {
 
 pub fn demo(palette: Palette) -> App {
     let documents = Location::local("/srv/documents");
-    let (mut app, _) = App::new(vec![documents.clone()], &[]);
-    app.palette = palette;
-    app.theme = style::theme(palette);
+    let (app, _) = App::new(vec![documents], &[]);
+    furnished(app, palette)
+}
+
+/// Fills the folder `app` shows, and what is around it.
+fn furnished(mut app: App, palette: Palette) -> App {
+    let documents = app.tab().location().clone();
+    let light = palette == Palette::LIGHT;
+    app.system_scheme = Some(if light { Scheme::Light } else { Scheme::Dark });
+    app.restyle();
     app.bookmarks = ["/srv/projects", "/srv/photos/2026"]
         .map(|path| Bookmark::new(Location::local(path)))
         .into();
@@ -404,6 +416,86 @@ async fn folders_without_files_say_why() {
     render(&app, "denied");
 }
 
+/// A dialog for another program.
+fn asking(palette: Palette, ask: Ask) -> App {
+    let (mut app, _) = App::choosing(ask);
+    let _ = app.go(Location::local("/srv/documents"), super::tab::Way::To);
+    furnished(app, palette)
+}
+
+#[tokio::test]
+async fn dialogs_for_other_programs_draw() {
+    const SIZE: Size = Size::new(940.0, 640.0);
+    let filter = |name: &str, rule: &str| Filter {
+        name: name.into(),
+        rules: vec![Rule::Name(rule.into())],
+    };
+    let extra = |label: &str, options: &[&str]| Extra {
+        id: label.into(),
+        label: label.into(),
+        options: options
+            .iter()
+            .map(|it| ((*it).into(), (*it).into()))
+            .collect(),
+        chosen: "true".into(),
+    };
+    let save = Ask {
+        what: What::Save {
+            name: "report.pdf".into(),
+        },
+        title: "Save As".into(),
+        filters: vec![filter("PDF documents", "*.pdf"), filter("All files", "*")],
+        extras: vec![
+            extra("Open when done", &[]),
+            extra("Quality", &["High", "Low"]),
+        ],
+        ..Ask::default()
+    };
+    let mut app = asking(Palette::DARK, save.clone());
+    render_at(&app, "save-dark", SIZE);
+    render_at(&app, "save-small", super::MIN_SIZE);
+    let there = Location::local("/srv/documents/annual report.pdf");
+    app.confirm = Some(Confirm::Replace(there.clone(), String::new(), None));
+    render_at(&app, "save-replace", SIZE);
+    let end = Some("/home/me/.bashrc".to_owned());
+    app.confirm = Some(Confirm::Replace(there, String::new(), end));
+    render_at(&app, "save-link", SIZE);
+    let names = [
+        "report.pdf",
+        "a rather long name of a picture.jpg",
+        "c",
+        "d",
+        "e",
+        "f",
+    ];
+    let all = Ask {
+        what: What::SaveAll {
+            names: names.map(|name| name.as_bytes().to_vec()).to_vec(),
+        },
+        ..Ask::default()
+    };
+    render_at(&asking(Palette::DARK, all), "save-all", SIZE);
+
+    let folder = |several| Ask {
+        what: What::Folders { several },
+        accept: Some("_Extract".into()),
+        ..Ask::default()
+    };
+    let mut app = asking(Palette::LIGHT, folder(false));
+    render_at(&app, "folder-light", SIZE);
+    app.tab_mut().folder.pick(1, Pick::Only);
+    render_at(&app, "folder-picked", SIZE);
+    app.tab_mut()
+        .fill(vec![entry(&Location::local("/srv/documents"), "a")]);
+    render_at(&app, "folder-none", SIZE);
+
+    let mut app = asking(Palette::LIGHT, Ask::default());
+    app.tab_mut().folder.pick(5, Pick::Only);
+    render_at(&app, "open-light", SIZE);
+    app.tab_mut().folder.pick(7, Pick::Toggle);
+    render_at(&app, "open-many", SIZE);
+}
+
 #[tokio::test]
 async fn a_small_window_still_works() {
     let mut app = demo(Palette::DARK);
@@ -511,7 +603,6 @@ async fn menus_draw_in_both_schemes() {
 
 #[tokio::test]
 async fn prompts_draw_in_both_schemes() {
-    use fubako_core::apps::App as Program;
     use fubako_core::details::{Amount, Details};
     for (palette, scheme) in [(Palette::DARK, "dark"), (Palette::LIGHT, "light")] {
         let mut app = demo(palette);
@@ -522,11 +613,7 @@ async fn prompts_draw_in_both_schemes() {
 
         let _ = app.command(Command::OpenWith);
         let programs = ["Archive Manager", "Calculator", "Files", "Text Editor"];
-        let programs = programs.map(|name| Program {
-            id: name.to_owned(),
-            name: name.to_owned(),
-            icon: None,
-        });
+        let programs = programs.map(Program::named);
         let event = prompt::Event::Programs(programs.into());
         let _ = app.update(Message::Prompt(app.prompts, event));
         render(&app, &format!("prompt-open-with-{scheme}"));
@@ -557,7 +644,31 @@ async fn prompts_draw_in_both_schemes() {
         ] {
             let _ = app.update(Message::Prompt(app.prompts, event));
         }
+        let editor = Program::named("Text Editor").drawn(Art::Text);
+        let sum = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        for event in [
+            prompt::Event::Usual(Some(editor.clone())),
+            prompt::Event::SumDone(Ok(sum.to_owned())),
+        ] {
+            let _ = app.update(Message::Prompt(app.prompts, event));
+        }
         render(&app, &format!("prompt-properties-{scheme}"));
+
+        let _ = app.update(Message::Prompt(app.prompts, prompt::Event::ChangeUsual));
+        let choice = Choice {
+            listed: vec![editor, Program::named("Viewer")],
+            others: ["Archive Manager", "Calculator", "Files"]
+                .map(Program::named)
+                .into(),
+            has_usual: true,
+        };
+        for event in [
+            prompt::Event::Choice(choice, None),
+            prompt::Event::PickProgram("Files.desktop".to_owned()),
+        ] {
+            let _ = app.update(Message::Prompt(app.prompts, event));
+        }
+        render(&app, &format!("prompt-kind-{scheme}"));
         render_at(&app, &format!("prompt-small-{scheme}"), super::MIN_SIZE);
         app.prompt = None;
 

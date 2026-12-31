@@ -4,6 +4,8 @@
 //! programs that show a file in its folder. Both are the user's own files, so nothing here needs
 //! more rights than the user has.
 
+mod dialogs;
+
 use std::io::Write as _;
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
@@ -11,6 +13,8 @@ use std::time::Duration;
 
 use fubako_core::replace;
 use serde::{Deserialize, Serialize};
+
+pub use dialogs::restart_portal;
 
 use super::launch;
 use crate::APP_ID;
@@ -37,6 +41,8 @@ pub struct Folders {
     before: PathBuf,
     /// The folders with the installed programs' desktop entries.
     entries: Vec<PathBuf>,
+    /// The folders in which the system may keep what portals it prefers.
+    portals: Vec<PathBuf>,
     /// The names of the desktop, as `gnome`.
     desktops: Vec<String>,
     program: PathBuf,
@@ -64,6 +70,9 @@ impl Folders {
                 .iter()
                 .map(|it| it.join("applications")),
         );
+        let mut portals = glib::system_config_dirs();
+        portals.extend(["/etc".into(), data.clone()]);
+        portals.extend(glib::system_data_dirs());
         let desktops = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
         Some(Self {
             config: glib::user_config_dir(),
@@ -71,6 +80,7 @@ impl Folders {
             bin: folders.executable_dir()?.to_owned(),
             before,
             entries,
+            portals,
             desktops: desktops.split(':').map(str::to_lowercase).collect(),
             program: launch::exe().ok()?,
         })
@@ -99,7 +109,7 @@ impl Folders {
             return Err(format!("{} is a link to another file", service.display()));
         }
         let (text, old) = (read(&list)?, read(&service)?);
-        let handler = value(&text, FOLDERS).map(str::to_owned);
+        let handler = value(&text, DEFAULTS, FOLDERS).map(str::to_owned);
         let mut before: Before = store::read(&self.before).unwrap_or_default();
         if handler.as_deref().and_then(first) != Some(&*entry()) {
             before.handler = handler;
@@ -110,7 +120,7 @@ impl Folders {
         // First, so that there is always a way back.
         store::save(&self.before, &before)?;
         let ours = self.service_file()?;
-        let done = write(&list, &with(&text, FOLDERS, Some(&entry())))
+        let done = write(&list, &with(&text, DEFAULTS, FOLDERS, Some(&entry())))
             .and_then(|()| write(&service, &ours));
         done.map_err(|error| match self.put_back(&before) {
             Ok(()) => error,
@@ -123,6 +133,7 @@ impl Folders {
         let before: Before = store::read(&self.before).unwrap_or_default();
         self.put_back(&before)?;
         self.leave_cosmic()?;
+        self.leave_dialogs()?;
         remove(&self.before)?;
         match self.handler() {
             Some((file, value)) if first(&value) == Some(&*entry()) => Err(still(&file, &value)),
@@ -133,8 +144,11 @@ impl Folders {
     fn put_back(&self, before: &Before) -> Result<()> {
         let list = self.config.join(MIMEAPPS);
         let text = read(&list)?;
-        if value(&text, FOLDERS).and_then(first) == Some(&*entry()) {
-            write(&list, &with(&text, FOLDERS, before.handler.as_deref()))?;
+        if value(&text, DEFAULTS, FOLDERS).and_then(first) == Some(&*entry()) {
+            write(
+                &list,
+                &with(&text, DEFAULTS, FOLDERS, before.handler.as_deref()),
+            )?;
         }
         let service = self.service();
         if is_ours(&read(&service)?) {
@@ -178,7 +192,7 @@ impl Folders {
             .map(|name| format!("{name}-{MIMEAPPS}"));
         own.chain([MIMEAPPS.to_owned()]).find_map(|name| {
             let file = self.config.join(name);
-            let value = value(&read(&file).ok()?, FOLDERS)?.to_owned();
+            let value = value(&read(&file).ok()?, DEFAULTS, FOLDERS)?.to_owned();
             Some((file, value))
         })
     }
@@ -315,28 +329,28 @@ fn pair(line: &str) -> Option<(&str, &str)> {
     Some((key.trim(), value.trim()))
 }
 
-/// The default program for `kind` in the text of a `mimeapps.list`.
-fn value<'a>(text: &'a str, kind: &str) -> Option<&'a str> {
+/// The value of `wanted` in a `section` of the text of a file such as `mimeapps.list`.
+fn value<'a>(text: &'a str, section: &str, wanted: &str) -> Option<&'a str> {
     text.lines()
         .map(str::trim)
-        .skip_while(|line| *line != DEFAULTS)
+        .skip_while(|line| *line != section)
         .skip(1)
         .take_while(|line| !line.starts_with('['))
         .filter_map(pair)
-        .find_map(|(key, value)| (key == kind).then_some(value))
+        .find_map(|(key, value)| (key == wanted).then_some(value))
 }
 
-/// The same text with `value` as the default for `kind`, or none. All other lines stay.
-fn with(text: &str, kind: &str, value: Option<&str>) -> String {
-    let line = value.map(|value| format!("{kind}={value}"));
+/// The same text with `value` for `wanted` in the `section`, or none. All other lines stay.
+fn with(text: &str, section: &str, wanted: &str, value: Option<&str>) -> String {
+    let line = value.map(|value| format!("{wanted}={value}"));
     let mut lines = Vec::new();
     let (mut inside, mut done) = (false, false);
     for old in text.lines() {
         let trimmed = old.trim();
         if trimmed.starts_with('[') {
-            inside = trimmed == DEFAULTS;
+            inside = trimmed == section;
         }
-        let same = inside && pair(trimmed).is_some_and(|(key, _)| key == kind);
+        let same = inside && pair(trimmed).is_some_and(|(key, _)| key == wanted);
         if !same {
             lines.push(old);
         } else if !done {
@@ -345,10 +359,10 @@ fn with(text: &str, kind: &str, value: Option<&str>) -> String {
         }
     }
     if let Some(line) = line.as_deref().filter(|_| !done) {
-        if let Some(at) = lines.iter().position(|it| it.trim() == DEFAULTS) {
+        if let Some(at) = lines.iter().position(|it| it.trim() == section) {
             lines.insert(at + 1, line);
         } else {
-            lines.extend([DEFAULTS, line]);
+            lines.extend([section, line]);
         }
     }
     let mut text = lines.join("\n");
@@ -366,7 +380,7 @@ mod tests {
                         inode/directory=nemo.desktop;\n\n[Added Associations]\n\
                         inode/directory=nemo.desktop;code.desktop;\n";
 
-    fn home(folder: &Path, desktop: &str) -> Folders {
+    pub fn home(folder: &Path, desktop: &str) -> Folders {
         let entries = folder.join("share/applications");
         std::fs::create_dir_all(&entries).unwrap();
         std::fs::write(entries.join(entry()), "").unwrap();
@@ -376,6 +390,7 @@ mod tests {
             bin: folder.join("bin"),
             before: folder.join("state/default.ron"),
             entries: vec![entries],
+            portals: vec![folder.join("system")],
             desktops: vec![desktop.to_owned()],
             program: "/home/me/my apps/fubako".into(),
         }
@@ -450,7 +465,7 @@ mod tests {
         assert!(!home.is_set() && !home.service().exists());
         assert_eq!(list(&home), "", "nothing is changed");
 
-        let ours = with(LIST, FOLDERS, Some(&entry()));
+        let ours = with(LIST, DEFAULTS, FOLDERS, Some(&entry()));
         write(&home.config.join("kde-mimeapps.list"), &ours).unwrap();
         home.set().unwrap();
         let told = home.unset().unwrap_err();
@@ -521,13 +536,13 @@ mod tests {
     #[test]
     fn only_the_section_of_defaults_counts() {
         let text = "[Added Associations]\ninode/directory=a.desktop\n";
-        assert_eq!(value(text, FOLDERS), None);
-        let set = with(text, FOLDERS, Some("b.desktop"));
-        assert_eq!(value(&set, FOLDERS), Some("b.desktop"));
+        assert_eq!(value(text, DEFAULTS, FOLDERS), None);
+        let set = with(text, DEFAULTS, FOLDERS, Some("b.desktop"));
+        assert_eq!(value(&set, DEFAULTS, FOLDERS), Some("b.desktop"));
         assert!(set.starts_with(text));
         let twice = "[Default Applications]\ninode/directory=a\n#c\n inode/directory = b\nx/y=z\n";
         assert_eq!(
-            with(twice, FOLDERS, Some("c")),
+            with(twice, DEFAULTS, FOLDERS, Some("c")),
             "[Default Applications]\ninode/directory=c\n#c\nx/y=z\n"
         );
     }
