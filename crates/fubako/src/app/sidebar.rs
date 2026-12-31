@@ -49,6 +49,11 @@ impl Item {
             Leads::Device(_) | Leads::Connect => None,
         }
     }
+
+    /// Whether this is a row for `current`. Several can be.
+    fn stands_for(&self, current: &Location) -> bool {
+        self.location() == Some(current)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -143,17 +148,6 @@ pub fn sections(bookmarks: &[Bookmark], devices: &[Device]) -> Vec<Section> {
     sections
 }
 
-/// The row that stands for `current`: the first with exactly this folder.
-fn active(sections: &[Section], current: &Location) -> Option<(usize, usize)> {
-    sections.iter().enumerate().find_map(|(section, content)| {
-        let found = content
-            .items
-            .iter()
-            .position(|item| item.location() == Some(current));
-        found.map(|item| (section, item))
-    })
-}
-
 /// Files being dragged over the window.
 pub struct Drop<Message> {
     pub dragging: bool,
@@ -179,7 +173,6 @@ pub fn view<'a, Message: Clone + 'a>(
     drop: &Drop<Message>,
     does: &Does<Message>,
 ) -> Element<'a, Message> {
-    let active = active(sections, current);
     let mut list = Column::new().spacing(1).padding([space::S, space::S]);
     for (number, section) in sections.iter().enumerate() {
         let title = text(section.title)
@@ -197,7 +190,7 @@ pub fn view<'a, Message: Clone + 'a>(
             right: 0.0,
         }));
         for (index, item) in section.items.iter().enumerate() {
-            let on = active == Some((number, index));
+            let on = item.stands_for(current);
             let fill = if drop.target == Some((number, index)) {
                 Some(palette.accent.scale_alpha(0.30))
             } else {
@@ -289,10 +282,21 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_listed_twice_is_marked_once() {
-        let home = Place::Home.location().unwrap();
-        let sections = sections(&[Bookmark::new(home.clone())], &[]);
-        assert_eq!(active(&sections, &home), Some((0, 0)));
-        assert_eq!(active(&sections, &Location::local("/nonexistent")), None);
+    fn every_row_for_the_folder_is_marked() {
+        let folder = Location::local("/run/media/me/Stick");
+        let stick = Device {
+            id: "stick".to_owned(),
+            name: "Stick".to_owned(),
+            kind: Kind::Usb,
+            folder: Some(folder.clone()),
+            root: None,
+            removable: false,
+        };
+        let sections = sections(&[Bookmark::new(folder.clone())], &[stick]);
+        let marked = sections.iter().map(|section| {
+            let items = section.items.iter();
+            items.filter(|item| item.stands_for(&folder)).count()
+        });
+        assert_eq!(marked.collect::<Vec<_>>(), [0, 1, 1]);
     }
 }
