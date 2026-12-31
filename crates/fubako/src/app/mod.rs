@@ -266,8 +266,12 @@ pub enum Message {
     Offered(u64, Offer),
     /// The menu of a place in the sidebar is wanted.
     PlaceMenu(Location),
+    /// The menu of a folder in the path bar is wanted.
+    StepMenu(Location),
     /// Where in the window that was.
     PlaceMenuAt(Point),
+    /// Does this with a folder, whatever is selected.
+    At(Location, Command),
     /// Something happened in the prompt with this number.
     Prompt(u64, prompt::Event),
     PasswordTyped(jobs::Id, Secret),

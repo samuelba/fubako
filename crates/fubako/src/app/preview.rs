@@ -631,6 +631,10 @@ async fn menus_draw_in_both_schemes() {
         render(&app, &format!("menu-background-{scheme}"));
     }
     let mut app = demo(Palette::DARK);
+    let _ = app.update(Message::StepMenu(Location::local("/srv")));
+    let _ = app.update(Message::PlaceMenuAt(Point::new(270.0, 30.0)));
+    render(&app, "menu-path");
+    app.menu = None;
     app.tab_mut().folder.resize(Size::new(560.0, 320.0));
     open_menu(&mut app, Some(0), Point::new(200.0, 160.0));
     render_at(&app, "menu-small", super::MIN_SIZE);

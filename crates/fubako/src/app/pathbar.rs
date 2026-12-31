@@ -328,14 +328,21 @@ pub struct Dropping<Message> {
     pub on_over: fn(usize, Option<Location>) -> Message,
 }
 
+/// What the buttons do.
+pub struct Does<Message> {
+    pub go: fn(Location) -> Message,
+    pub open_tab: fn(Location) -> Message,
+    pub menu: fn(Location) -> Message,
+    pub edit: Message,
+}
+
 /// The bar with buttons, `width` wide. A click beside them edits the path.
 pub fn buttons<'a, Message: Clone + 'a>(
     crumbs: Vec<Crumb>,
     width: f32,
     palette: Palette,
     drop: &Dropping<Message>,
-    go: impl Fn(Location) -> Message,
-    edit: Message,
+    does: Does<Message>,
 ) -> Element<'a, Message> {
     let skipped = left_out(&crumbs, width);
     let crumb = |label, index, location: Location, current: bool| {
@@ -347,7 +354,10 @@ pub fn buttons<'a, Message: Clone + 'a>(
         let button = button(label)
             .padding([4.0, space::S])
             .style(widget::ghost(palette, fill))
-            .on_press(go(location.clone()));
+            .on_press((does.go)(location.clone()));
+        let button = mouse_area(button)
+            .on_middle_press((does.open_tab)(location.clone()))
+            .on_right_press((does.menu)(location.clone()));
         let on_over = drop.on_over;
         drops::zone(button, drop.dragging, move |over| {
             on_over(index, over.then(|| location.clone()))
@@ -396,7 +406,7 @@ pub fn buttons<'a, Message: Clone + 'a>(
             ..container::Style::default()
         });
     mouse_area(field)
-        .on_press(edit)
+        .on_press(does.edit)
         .interaction(mouse::Interaction::Text)
         .into()
 }

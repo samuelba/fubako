@@ -360,3 +360,29 @@ async fn a_place_is_not_bookmarked_as_well() {
     let said = app.toast.as_ref().map(|toast| toast.text.as_str());
     assert_eq!(said, Some("“Home” is in the sidebar anyway"));
 }
+
+#[tokio::test]
+async fn a_folder_of_the_path_has_a_menu_of_its_own() {
+    let mut app = app();
+    select(&mut app, &["notes.md"]);
+    let srv = Location::local("/srv");
+    let menu = |app: &mut App, folder: Location| {
+        let _ = app.update(Message::StepMenu(folder));
+        format!("{:?}", app.menu.take().unwrap().items())
+    };
+    let above = menu(&mut app, srv.clone());
+    for label in [
+        "Open in New Tab",
+        "Open in Other Pane",
+        "Paste into Folder",
+        "Add Bookmark",
+    ] {
+        assert!(above.contains(label), "{label}");
+    }
+    let trash = menu(&mut app, Location::from_uri("trash:///").unwrap());
+    assert!(trash.contains("Empty Trash") && !trash.contains("Properties"));
+
+    let _ = app.update(Message::At(srv.clone(), Command::Properties));
+    let shown = format!("{:?}", app.prompt);
+    assert!(shown.contains("Properties") && !shown.contains("notes.md"));
+}

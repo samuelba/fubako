@@ -242,11 +242,15 @@ impl App {
                     target,
                     on_over: |index, over| Message::DraggedOver(Zone::Crumb(index), over),
                 },
-                Message::Go,
-                Message::Command(Command::EditPath),
+                pathbar::Does {
+                    go: Message::Go,
+                    open_tab: Message::OpenTab,
+                    menu: Message::StepMenu,
+                    edit: Message::Command(Command::EditPath),
+                },
             )
         });
-        container(bar)
+        container(drops::menus(bar, Message::PlaceMenuAt))
             .height(pathbar::HEIGHT)
             .width(Length::Fill)
             .into()

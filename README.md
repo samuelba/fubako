@@ -77,7 +77,7 @@ no answer. When there is one, a notice offers
 
 | | |
 |---|---|
-| **Path** | Breadcrumbs that turn into a text field with Ctrl+L, a click beside them, or by typing `/` or `~`. It completes names, knows `~`, `$HOME` and addresses such as `smb://nas/photos`, and Tab accepts. The path of a file opens its folder and selects it. |
+| **Path** | Breadcrumbs that turn into a text field with Ctrl+L, a click beside them, or by typing `/` or `~`. It completes names, knows `~`, `$HOME` and addresses such as `smb://nas/photos`, and Tab accepts. The path of a file opens its folder and selects it. Each folder of the breadcrumbs has a context menu, to open it in a tab, the other pane or a terminal, for example. |
 | **Typing** | Shows only the files whose names match, in this folder only. A few letters are enough: `anrp` finds `annual report.pdf`. Enter opens, Esc ends it. A setting jumps from match to match among all files instead. |
 | **Search** | Ctrl+F looks through the folder and everything below it, and shows what it finds as it goes. |
 | **Views** | Icons or a list, tabs, and two panes with F3 or **Open in Other Pane**. Each folder keeps the look you gave it. |

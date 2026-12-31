@@ -55,6 +55,8 @@ impl App {
                 }
             }
             Message::PlaceMenu(place) => self.place_menu(&place),
+            Message::StepMenu(folder) => self.step_menu(&folder),
+            Message::At(folder, command) => return self.act_at(folder, command),
             Message::PlaceMenuAt(at) => {
                 if let Some(menu) = &mut self.menu {
                     menu.at = at;
@@ -162,20 +164,11 @@ impl App {
             _ => here,
         };
         let facts = Facts {
-            here,
-            can_paste: self.can_paste,
-            root: root_for(subject),
-            actions: &self.settings.actions,
-            view: tab.folder.view,
-            show_hidden: self.settings.show_hidden,
-            bookmarked: self.is_bookmarked(subject),
-            results: tab.folder.results,
-            across: self.other.map(|_| self.across().is_some()),
             synced: match selection.as_slice() {
                 [only] => self.synced(only.destination()),
                 _ => self.synced(here),
             },
-            sync_page: self.has_sync_page(),
+            ..self.facts(subject)
         };
         let (items, lookup) = if selection.is_empty() {
             let items = contents::for_folder(&facts, tab.folder.is_empty());
@@ -208,15 +201,44 @@ impl App {
         lookup.and_then(move |offer| Task::done(Message::Offered(number, offer)))
     }
 
+    /// What a menu for `subject` depends on.
+    fn facts(&self, subject: &Location) -> Facts<'_> {
+        let folder = &self.tab().folder;
+        Facts {
+            here: &folder.location,
+            can_paste: self.can_paste,
+            root: root_for(subject),
+            actions: &self.settings.actions,
+            view: folder.view,
+            show_hidden: self.settings.show_hidden,
+            bookmarked: self.is_bookmarked(subject),
+            results: folder.results,
+            across: self.other.map(|_| self.across().is_some()),
+            synced: None,
+            sync_page: self.has_sync_page(),
+        }
+    }
+
+    /// Opens the menu of a folder in the path bar. Where it goes is told next.
+    fn step_menu(&mut self, folder: &Location) {
+        let items = contents::for_step(folder, &self.facts(folder));
+        self.show_menu_beside(items);
+    }
+
     /// Opens the menu of a place in the sidebar. Where it goes is told next.
     fn place_menu(&mut self, place: &Location) {
-        self.path = None;
-        self.leave_typing();
         let items = {
             let device = self.devices.iter();
             let mut device = device.filter(|it| it.folder.as_ref() == Some(place));
             contents::for_place(place, self.is_bookmarked(place), device.next())
         };
+        self.show_menu_beside(items);
+    }
+
+    /// Opens a menu that is not for the files.
+    fn show_menu_beside(&mut self, items: Vec<Item>) {
+        self.path = None;
+        self.leave_typing();
         self.menu = Some(Menu::new(Point::ORIGIN, self.possible(items)));
         self.menu_for = None;
         self.menus += 1;
@@ -240,14 +262,7 @@ impl App {
         let here = self.tab().location().clone();
         match command {
             Command::OpenWith => return self.ask_program(),
-            Command::CopyPath => {
-                let paths: Vec<String> = self.meant().iter().map(Location::display).collect();
-                let words = match paths.as_slice() {
-                    [_] => "The path is copied".to_owned(),
-                    _ => format!("{} paths are copied", paths.len()),
-                };
-                return Task::batch([iced::clipboard::write(paths.join("\n")), self.toast(words)]);
-            }
+            Command::CopyPath => return self.copy_paths(&self.meant()),
             Command::Duplicate => {
                 let files = self.selected_files();
                 if !files.is_empty() && !here.is_trash() {
@@ -262,8 +277,8 @@ impl App {
                 }
             }
             Command::ExtractTo => return self.ask_folder(),
-            Command::Terminal => return self.open_terminal(),
-            Command::AsRoot => return self.open_as_root(),
+            Command::Terminal => return self.open_terminal(&self.folder_meant()),
+            Command::AsRoot => return self.open_as_root(&self.folder_meant()),
             Command::Properties => return self.show_properties(self.meant()),
             Command::Restore => {
                 let selection = self.tab().folder.selection();
@@ -294,6 +309,26 @@ impl App {
             _ => {}
         }
         Task::none()
+    }
+
+    /// Those of the commands that a folder can be given to.
+    fn act_at(&mut self, folder: Location, command: Command) -> Task<Message> {
+        match command {
+            Command::CopyPath => self.copy_paths(&[folder]),
+            Command::Terminal => self.open_terminal(&folder),
+            Command::AsRoot => self.open_as_root(&folder),
+            Command::Properties => self.show_properties(vec![folder]),
+            _ => Task::none(),
+        }
+    }
+
+    fn copy_paths(&mut self, files: &[Location]) -> Task<Message> {
+        let paths: Vec<String> = files.iter().map(Location::display).collect();
+        let words = match paths.as_slice() {
+            [_] => "The path is copied".to_owned(),
+            _ => format!("{} paths are copied", paths.len()),
+        };
+        Task::batch([iced::clipboard::write(paths.join("\n")), self.toast(words)])
     }
 
     pub(super) fn show_properties(&mut self, files: Vec<Location>) -> Task<Message> {
@@ -379,10 +414,9 @@ impl App {
         }
     }
 
-    fn open_terminal(&mut self) -> Task<Message> {
-        let folder = self.folder_meant();
+    fn open_terminal(&mut self, folder: &Location) -> Task<Message> {
         let Some(path) = folder.reachable_path() else {
-            let words = format!("A terminal cannot reach “{}”", self.name_of(&folder));
+            let words = format!("A terminal cannot reach “{}”", self.name_of(folder));
             return self.toast(words);
         };
         let terminal = self.settings.terminal.clone();
@@ -390,9 +424,8 @@ impl App {
         self.launch(name, move |token| terminal.open(&path, token))
     }
 
-    fn open_as_root(&mut self) -> Task<Message> {
-        let folder = self.folder_meant();
-        match (root_for(&folder), folder.path().map(ToOwned::to_owned)) {
+    fn open_as_root(&mut self, folder: &Location) -> Task<Message> {
+        match (root_for(folder), folder.path().map(ToOwned::to_owned)) {
             // Shown is the folder it really is, not a link that could lead elsewhere later.
             (Root::Possible, Some(path)) => {
                 let real = work::run(move || Ok(Location::Local(path.canonicalize()?)));

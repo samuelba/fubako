@@ -322,11 +322,21 @@ fn in_trash(files: &[&File]) -> Vec<Item> {
         .0
 }
 
+/// It only shows what is elsewhere.
+fn is_listing(folder: &Location) -> bool {
+    matches!(folder.scheme(), "recent" | "network" | "computer")
+}
+
+/// A folder that holds the files it shows.
+fn is_real(folder: &Location) -> bool {
+    !folder.is_trash() && !is_listing(folder)
+}
+
 /// The menu of the folder itself, beside its files.
 pub fn for_folder(facts: &Facts<'_>, is_empty: bool) -> Vec<Item> {
     let trash = facts.here.is_trash();
-    let listing = matches!(facts.here.scheme(), "recent" | "network" | "computer");
-    let real = !trash && !listing;
+    let listing = is_listing(facts.here);
+    let real = is_real(facts.here);
     // What is made or put here would not be seen among files found.
     let takes = real && !facts.results;
     let has = |present: bool, entry: Entry| present.then_some(entry);
@@ -504,25 +514,66 @@ pub fn new_files(templates: &[Template]) -> Vec<Item> {
         .0
 }
 
+/// The ways to open a folder that is not among the files.
+fn ways_to(folder: &Location) -> [Entry; 4] {
+    [
+        (Icon::FolderOpen, "Open", Message::Go as fn(_) -> _),
+        (Icon::Plus, "Open in New Tab", Message::OpenTab),
+        (Icon::DualPane, "Open in Other Pane", Message::OpenAcross),
+        (Icon::External, "Open in New Window", Message::OpenWindow),
+    ]
+    .map(|(icon, label, message)| sends(icon, label, message(folder.clone())))
+}
+
+/// The menu of a folder in the path bar.
+pub fn for_step(folder: &Location, facts: &Facts<'_>) -> Vec<Item> {
+    let real = is_real(folder);
+    let at = |icon, label, command| sends(icon, label, Message::At(folder.clone(), command));
+    let [open, elsewhere @ ..] = ways_to(folder);
+    let open = open.when(folder != facts.here);
+    let paste = sends(
+        Icon::Paste,
+        "Paste into Folder",
+        Message::PasteInto(folder.clone()),
+    );
+    let reachable = folder.reachable_path().is_some();
+    let root = matches!(facts.root, Root::Possible);
+    Groups::default()
+        .with([open].into_iter().chain(elsewhere).map(Some))
+        .with([
+            real.then(|| at(Icon::Terminal, "Open in Terminal", Command::Terminal).when(reachable)),
+            if root {
+                Some(at(Icon::Shield, "Open as Root", Command::AsRoot))
+            } else {
+                as_root(facts)
+            },
+        ])
+        .with([
+            real.then(|| paste.when(facts.can_paste)),
+            Some(at(Icon::Text, "Copy Path", Command::CopyPath)),
+        ])
+        .with([
+            folder
+                .is_trash()
+                .then(|| command(Icon::Trash, "Empty Trash…", "", Command::EmptyTrash)),
+            real.then(|| bookmark(facts, folder)).flatten(),
+            real.then(|| at(Icon::Info, "Properties", Command::Properties)),
+        ])
+        .0
+}
+
 /// The menu of a place in the sidebar.
 pub fn for_place(place: &Location, is_bookmark: bool, device: Option<&Device>) -> Vec<Item> {
-    let to = |icon, label, message: fn(Location) -> Message| {
-        Some(sends(icon, label, message(place.clone())))
-    };
     Groups::default()
-        .with([
-            to(Icon::FolderOpen, "Open", Message::Go),
-            to(Icon::Plus, "Open in New Tab", Message::OpenTab),
-            to(Icon::DualPane, "Open in Other Pane", Message::OpenAcross),
-            to(Icon::External, "Open in New Window", Message::OpenWindow),
-        ])
+        .with(ways_to(place).map(Some))
         .with([
             place
                 .is_trash()
                 .then(|| command(Icon::Trash, "Empty Trash…", "", Command::EmptyTrash)),
-            (is_bookmark && Place::of(place).is_none())
-                .then(|| to(Icon::Bookmark, "Remove Bookmark", Message::Bookmark))
-                .flatten(),
+            (is_bookmark && Place::of(place).is_none()).then(|| {
+                let remove = Message::Bookmark(place.clone());
+                sends(Icon::Bookmark, "Remove Bookmark", remove)
+            }),
             device.filter(|device| device.removable).map(|device| {
                 let message = Message::RemoveDevice(device.id.clone());
                 sends(Icon::Eject, sidebar::removal(device.kind), message)
