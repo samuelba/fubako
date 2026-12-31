@@ -179,6 +179,7 @@ impl App {
             button(Icon::Up, "Up (Alt+Up)", when(up, Command::Up)),
             roomy.then(|| button(Icon::Refresh, "Reload (F5)", Some(Command::Reload))),
             self.path_bar(),
+            (roomy && whole).then(|| button(Icon::Plus, "New tab (Ctrl+T)", Some(Command::NewTab))),
             widget::icon_button(
                 Icon::Search,
                 "Search (Ctrl+F)",
@@ -264,7 +265,7 @@ impl App {
             let right = if self.choosing.is_some() {
                 4.0
             } else {
-                5.0 + more
+                5.0 + 2.0 * more
             };
             let place = Padding {
                 top: space::S + pathbar::HEIGHT + 4.0,
