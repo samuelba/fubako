@@ -396,6 +396,11 @@ impl App {
             .size(13)
             .padding([4.0, space::S])
             .width(width)
+            .align_x(if grid {
+                Alignment::Center
+            } else {
+                Alignment::Start
+            })
             .style(style::input(palette, renaming.error.is_some()));
         let mut content = column![field].spacing(space::XS);
         if let Some(error) = &renaming.error {
