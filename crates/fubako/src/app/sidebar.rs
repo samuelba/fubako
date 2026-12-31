@@ -114,11 +114,19 @@ pub fn own(bookmarks: &[Bookmark]) -> impl Iterator<Item = &Bookmark> {
     bookmarks.filter(|bookmark| Place::of(&bookmark.location).is_none())
 }
 
+pub fn trash_icon(empty: bool) -> Icon {
+    if empty { Icon::TrashEmpty } else { Icon::Trash }
+}
+
 /// What the sidebar lists.
-pub fn sections(bookmarks: &[Bookmark], devices: &[Device]) -> Vec<Section> {
+pub fn sections(bookmarks: &[Bookmark], devices: &[Device], trash_empty: bool) -> Vec<Section> {
     let place = |place: Place| {
         let leads = Leads::To(place.location()?);
-        Some(Item::new(icon(place), place.name(), leads))
+        let icon = match place {
+            Place::Trash => trash_icon(trash_empty),
+            _ => icon(place),
+        };
+        Some(Item::new(icon, place.name(), leads))
     };
     let mut sections = vec![Section {
         title: "Places",
@@ -282,17 +290,17 @@ mod tests {
         let titles = |sections: Vec<Section>| -> Vec<_> {
             sections.iter().map(|section| section.title).collect()
         };
-        assert_eq!(titles(sections(&[], &[])), ["Places", "Devices"]);
+        assert_eq!(titles(sections(&[], &[], false)), ["Places", "Devices"]);
         let one = [Bookmark::new(Location::local("/srv/work"))];
         assert_eq!(
-            titles(sections(&one, &[])),
+            titles(sections(&one, &[], false)),
             ["Places", "Bookmarks", "Devices"]
         );
         let home = Bookmark::new(Place::Home.location().unwrap());
-        let only_places = titles(sections(std::slice::from_ref(&home), &[]));
+        let only_places = titles(sections(std::slice::from_ref(&home), &[], false));
         assert_eq!(only_places, ["Places", "Devices"]);
         let [work] = one;
-        assert_eq!(sections(&[home, work], &[])[1].items.len(), 1);
+        assert_eq!(sections(&[home, work], &[], false)[1].items.len(), 1);
     }
 
     #[test]
@@ -306,7 +314,7 @@ mod tests {
             removable: false,
         };
         let row = |stick: &Device| {
-            let sections = sections(&[], std::slice::from_ref(stick));
+            let sections = sections(&[], std::slice::from_ref(stick), false);
             sections[1].items[1].clone()
         };
         assert_eq!(row(&stick).leads, Leads::Device("stick".to_owned()));
@@ -328,7 +336,7 @@ mod tests {
             root: None,
             removable: false,
         };
-        let sections = sections(&[Bookmark::new(folder.clone())], &[stick]);
+        let sections = sections(&[Bookmark::new(folder.clone())], &[stick], false);
         let marked = sections.iter().map(|section| {
             let items = section.items.iter();
             items.filter(|item| item.stands_for(&folder)).count()

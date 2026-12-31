@@ -345,3 +345,18 @@ async fn layers_keep_their_places_when_others_come_and_go() {
     let _ = app.command(Command::Compress);
     assert_eq!(layers(&app), bare);
 }
+
+#[tokio::test]
+async fn the_trash_looks_as_full_as_it_is() {
+    use fubako_ui::icon::Icon;
+    let shown = |app: &App| {
+        let mut rows = app.sections.iter().flat_map(|section| &section.items);
+        rows.find(|item| item.label == "Trash").unwrap().icon
+    };
+    let mut app = app();
+    assert_eq!(shown(&app), Icon::Trash);
+    let _ = app.update(Message::TrashEmpty(true));
+    assert_eq!(shown(&app), Icon::TrashEmpty);
+    let _ = app.update(Message::TrashEmpty(false));
+    assert_eq!(shown(&app), Icon::Trash);
+}

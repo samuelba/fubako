@@ -1,5 +1,6 @@
 //! The folders every account has.
 
+use gio::prelude::*;
 use glib::UserDirectory;
 
 use crate::Location;
@@ -74,6 +75,19 @@ impl Place {
             .chain([Self::Recent, Self::Trash, Self::Computer])
             .find(|place| place.location().as_ref() == Some(location))
     }
+}
+
+const IN_TRASH: &str = "trash::item-count";
+
+/// Whether nothing is in the trash; `None` where nobody can tell. Blocks.
+pub fn is_trash_empty() -> Option<bool> {
+    let trash = Place::Trash.location()?.file();
+    let none = gio::FileQueryInfoFlags::NONE;
+    let info = trash
+        .query_info(IN_TRASH, none, gio::Cancellable::NONE)
+        .ok()?;
+    info.has_attribute(IN_TRASH)
+        .then(|| info.attribute_uint32(IN_TRASH) == 0)
 }
 
 #[cfg(test)]

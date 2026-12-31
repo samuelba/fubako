@@ -54,7 +54,7 @@ use fubako_core::bookmarks::{self, Bookmark};
 use fubako_core::devices::{self, Device as Drive};
 use fubako_core::icons::Icons;
 use fubako_core::ops::{Choice, Remedy};
-use fubako_core::places::Place;
+use fubako_core::places::{self, Place};
 use fubako_core::templates::Template;
 use fubako_core::watch::Watch;
 use fubako_core::{Entry, Error, Location};
@@ -227,6 +227,8 @@ pub enum Message {
     /// The views did not change since the change with this number.
     SaveViews(u64),
     Bookmarks(Vec<Bookmark>),
+    /// Whether nothing is in the trash.
+    TrashEmpty(bool),
     SystemScheme(Scheme),
     Resized(window::Id, Size),
     /// The window's size, whether it is maximized, and whether it is full screen.
@@ -359,6 +361,7 @@ pub struct App {
     bookmarks: Vec<Bookmark>,
     sections: Vec<sidebar::Section>,
     devices: Vec<Drive>,
+    trash_empty: bool,
     connections: Vec<connect::Connection>,
     /// Counts the connections.
     connected: connect::Id,
@@ -465,8 +468,9 @@ impl App {
             letters: 0,
             view_changes: 0,
             bookmarks: Vec::new(),
-            sections: sidebar::sections(&[], &[]),
+            sections: sidebar::sections(&[], &[], false),
             devices: Vec::new(),
+            trash_empty: false,
             connections: Vec::new(),
             connected: 0,
             thumbs: Thumbs::default(),
@@ -575,6 +579,7 @@ impl App {
             Subscription::run(appearance::changes).map(Message::SystemScheme),
             Subscription::run(bookmark_changes).map(Message::Bookmarks),
             Subscription::run(device_changes).map(Message::Devices),
+            Subscription::run(trash_changes).map(Message::TrashEmpty),
             iced::time::every(release::OFTEN).map(|_| Message::Release(release::Step::Due)),
             window::resize_events().map(|(id, size)| Message::Resized(id, size)),
             window::close_requests().map(Message::CloseRequested),
@@ -728,6 +733,10 @@ impl App {
             }
             Message::Bookmarks(bookmarks) => {
                 self.bookmarks = bookmarks;
+                self.list_places();
+            }
+            Message::TrashEmpty(empty) => {
+                self.trash_empty = empty;
                 self.list_places();
             }
             Message::SaveViews(_) | Message::Display(None) => {}
@@ -940,6 +949,23 @@ fn bookmark_changes() -> impl futures::Stream<Item = Vec<Bookmark>> {
                 .inspect_err(|error| tracing::warn!(%error, "the bookmarks cannot be read"));
             futures::future::ready(loaded.ok())
         })
+        .boxed()
+}
+
+/// Whether the trash is empty, now and after every change; none in tests, which must not depend
+/// on it.
+fn trash_changes() -> impl futures::Stream<Item = bool> {
+    let Some(trash) = Place::Trash.location().filter(|_| !cfg!(test)) else {
+        return futures::stream::empty().boxed();
+    };
+    let (watch, changes) = Watch::new(&trash);
+    futures::stream::once(futures::future::ready(()))
+        .chain(changes)
+        .then(move |()| {
+            let _watching = &watch;
+            work::run(places::is_trash_empty)
+        })
+        .map(|empty| empty.flatten().unwrap_or(false))
         .boxed()
 }
 

@@ -234,7 +234,7 @@ impl App {
         };
         let bar = responsive(move |size| {
             pathbar::buttons(
-                pathbar::crumbs(&tab.trail, tab.location(), &self.home),
+                pathbar::crumbs(&tab.trail, tab.location(), &self.home, self.trash_empty),
                 size.width,
                 self.palette,
                 &pathbar::Dropping {

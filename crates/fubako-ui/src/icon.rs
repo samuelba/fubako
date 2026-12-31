@@ -26,6 +26,7 @@ icons! {
     Shield => "shield-exclamation-point",
     Music => "headphones",
     Trash => "trash",
+    TrashEmpty => "trash-empty",
     Back => "arrow-left",
     Forward => "arrow-right",
     Up => "arrow-up",

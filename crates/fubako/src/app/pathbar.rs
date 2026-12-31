@@ -12,7 +12,7 @@ use iced::widget::{Column, Id, Row, button, container, mouse_area, row, text, te
 use iced::{Alignment, Background, Border, Element, Length, Task, mouse, widget::operation};
 use unicode_segmentation::UnicodeSegmentation as _;
 
-use super::{drops, style};
+use super::{drops, sidebar, style};
 use crate::work;
 
 pub const HEIGHT: f32 = 34.0;
@@ -246,7 +246,12 @@ pub struct Crumb {
 }
 
 /// The way to `trail` with `current` on it. It starts at home for what is in there.
-pub fn crumbs(trail: &Location, current: &Location, home: &Location) -> Vec<Crumb> {
+pub fn crumbs(
+    trail: &Location,
+    current: &Location,
+    home: &Location,
+    trash_empty: bool,
+) -> Vec<Crumb> {
     let ancestry = trail.ancestry();
     let from_home = trail.is_within(home) && current.is_within(home);
     ancestry
@@ -258,7 +263,7 @@ pub fn crumbs(trail: &Location, current: &Location, home: &Location) -> Vec<Crum
                 Some((Icon::Home, "Home"))
             } else {
                 match Place::of(&location) {
-                    Some(Place::Trash) => Some((Icon::Trash, "Trash")),
+                    Some(Place::Trash) => Some((sidebar::trash_icon(trash_empty), "Trash")),
                     Some(Place::Recent) => Some((Icon::Recent, "Recent")),
                     Some(Place::Computer) => Some((Icon::Computer, "")),
                     _ if index == 0 && location.scheme() == "admin" => Some((Icon::Shield, "Root")),
@@ -550,7 +555,7 @@ mod tests {
     }
 
     fn labels(trail: &str, current: &str) -> Vec<(String, bool)> {
-        crumbs(&at(trail), &at(current), &at("/home/me"))
+        crumbs(&at(trail), &at(current), &at("/home/me"), false)
             .into_iter()
             .map(|crumb| (crumb.label, crumb.current))
             .collect()
@@ -577,12 +582,12 @@ mod tests {
     #[test]
     fn a_long_way_loses_its_start_but_never_the_current_folder() {
         let deep = "/one/two/three/four/five/six/seven/eight";
-        let all = crumbs(&at(deep), &at(deep), &at("/home/me"));
+        let all = crumbs(&at(deep), &at(deep), &at("/home/me"), false);
         assert_eq!(left_out(&all, 2000.0), 0);
         let some = left_out(&all, 300.0);
         assert!(some > 2 && some < 8, "{some}");
         assert_eq!(left_out(&all, 1.0), 8);
-        let up = crumbs(&at(deep), &at("/one"), &at("/home/me"));
+        let up = crumbs(&at(deep), &at("/one"), &at("/home/me"), false);
         assert_eq!(left_out(&up, 200.0), 1);
     }
 }

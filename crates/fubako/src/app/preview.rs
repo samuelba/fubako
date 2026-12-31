@@ -112,7 +112,7 @@ fn furnished(mut app: App, palette: Palette) -> App {
     app.bookmarks = ["/srv/projects", "/srv/photos/2026"]
         .map(|path| Bookmark::new(Location::local(path)))
         .into();
-    app.sections = sidebar::sections(&app.bookmarks, &app.devices);
+    app.list_places();
     let tab = app.tab_mut();
     tab.folder.size = Size::new(WINDOW.width - sidebar::WIDTH, WINDOW.height - 80.0);
     tab.free = Some(139_000_000_000);
@@ -434,7 +434,7 @@ async fn a_bookmark_draws_while_it_is_dragged() {
         app.bookmarks = paths
             .map(|path| Bookmark::new(Location::local(path)))
             .into();
-        app.sections = sidebar::sections(&app.bookmarks, &app.devices);
+        app.list_places();
         let points = [(60.0, 399.0), (70.0, 420.0), (74.0, 470.0)];
         let points = points.map(|(x, y)| Point::new(x, y));
         render_after(&app, name, WINDOW, &points);

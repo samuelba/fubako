@@ -180,7 +180,7 @@ impl App {
     }
 
     pub(super) fn list_places(&mut self) {
-        self.sections = sidebar::sections(&self.bookmarks, &self.devices);
+        self.sections = sidebar::sections(&self.bookmarks, &self.devices, self.trash_empty);
     }
 
     /// Connects what the folder of this tab is on, if it waits for that.
