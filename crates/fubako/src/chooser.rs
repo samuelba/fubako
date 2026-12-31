@@ -215,7 +215,7 @@ mod tests {
         let line = ron::to_string(&answer).unwrap();
         assert!(!line.contains('\n'), "{line}");
         // It ends later than it answers, and that is not waited for.
-        let script = format!("cat >/dev/null; echo '{line}'; exec sleep 3 2>/dev/null");
+        let script = format!("cat >/dev/null; printf '%s\\n' '{line}'; exec sleep 3 2>/dev/null");
         let ask = Ask::default();
         let asked = ask_with(shell(&script), &ask);
         let asked = tokio::time::timeout(std::time::Duration::from_secs(2), asked);
