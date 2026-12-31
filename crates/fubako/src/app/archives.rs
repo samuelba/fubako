@@ -130,8 +130,8 @@ fn made(files: Vec<Location>, cancelled: bool, skipped: usize) -> Done {
         change: (!files.is_empty()).then(|| Change::Made(files.clone())),
         select: files,
         cancelled,
-        lasting: false,
         skipped,
+        ..Done::default()
     }
 }
 

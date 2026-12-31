@@ -1,8 +1,10 @@
+use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use tempfile::TempDir;
 
@@ -373,6 +375,211 @@ fn what_cannot_be_copied_is_not_removed_by_a_move() {
         seen(folder.path()),
         ["f/", "f/closed=f/closed", "f/open=f/open"]
     );
+}
+
+/// What a made-up drive was told to write, and what the dialog was told, in order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Step {
+    Wrote,
+    Told(u64),
+}
+
+type Steps = Rc<RefCell<Vec<Step>>>;
+
+/// Notes the progress among what the drive does.
+struct Watching {
+    steps: Steps,
+    /// Cancels as soon as this many bytes are copied.
+    cancel_at: Option<(u64, gio::Cancellable)>,
+}
+
+impl Watching {
+    fn new() -> Self {
+        Self {
+            steps: Steps::default(),
+            cancel_at: None,
+        }
+    }
+}
+
+impl Dialog for Watching {
+    fn progress(&mut self, progress: &Progress) {
+        if let Some((bytes, cancellable)) = &self.cancel_at
+            && progress.bytes >= *bytes
+        {
+            cancellable.cancel();
+        }
+        self.steps.borrow_mut().push(Step::Told(progress.bytes));
+    }
+
+    fn conflict(&mut self, conflict: &Conflict) -> Answer {
+        panic!("{conflict:?}");
+    }
+
+    fn trouble(&mut self, trouble: &Trouble) -> Remedy {
+        panic!("{trouble:?}");
+    }
+}
+
+/// Does `request` as if `drive` could be pulled out. Only its write number `fails` goes wrong.
+fn with_drive(
+    request: Request,
+    drive: &TempDir,
+    fails: Option<usize>,
+    dialog: &mut Watching,
+    cancellable: &gio::Cancellable,
+) -> (Result<(), Stop>, Option<Error>) {
+    use std::os::unix::fs::MetadataExt as _;
+    let steps = dialog.steps.clone();
+    let mut writes = 0;
+    let drain = drain::Drain::new(move || {
+        writes += 1;
+        if fails == Some(writes) {
+            return Err(std::io::Error::other("gone"));
+        }
+        steps.borrow_mut().push(Step::Wrote);
+        Ok(())
+    });
+    let mut work = Work::new(dialog, cancellable);
+    let disk = drive.path().metadata().unwrap().dev();
+    work.drains.insert(disk, Some(drain));
+    let done = work.carry_out(request);
+    (done, work.finish())
+}
+
+fn big_file(size: u64) -> TempDir {
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::File::create(folder.path().join("big"))
+        .unwrap()
+        .set_len(size)
+        .unwrap();
+    folder
+}
+
+#[test]
+fn progress_waits_for_a_drive_that_can_be_pulled_out() {
+    let Some(drive) = elsewhere() else {
+        return;
+    };
+    let size = 5 * drain::LEAST + 1;
+    let folder = big_file(size);
+    let mut dialog = Watching::new();
+    let request = copy(vec![at(&folder, "big")], Location::local(drive.path()));
+    let none = gio::Cancellable::new();
+    let done = with_drive(request, &drive, None, &mut dialog, &none);
+    assert_eq!(done, (Ok(()), None));
+    let steps = dialog.steps.borrow();
+    assert!(steps.contains(&Step::Told(drain::LEAST)), "{steps:?}");
+    assert_eq!(steps.last(), Some(&Step::Told(size)));
+    let mut told = 0;
+    for pair in steps.windows(2) {
+        if let Step::Told(bytes) = pair[1] {
+            assert!(bytes == told || pair[0] == Step::Wrote, "{steps:?}");
+            told = bytes;
+        }
+    }
+    let copied = drive.path().join("big").metadata().unwrap();
+    assert_eq!(copied.len(), size);
+}
+
+#[test]
+fn small_files_are_on_the_drive_at_the_end() {
+    let Some(drive) = elsewhere() else {
+        return;
+    };
+    let folder = tree(&["f/a", "f/b", "f/c"]);
+    let mut dialog = Watching::new();
+    let request = copy(vec![at(&folder, "f")], Location::local(drive.path()));
+    let none = gio::Cancellable::new();
+    let done = with_drive(request, &drive, None, &mut dialog, &none);
+    assert_eq!(done, (Ok(()), None));
+    let steps = dialog.steps.borrow();
+    assert!(steps.ends_with(&[Step::Wrote, Step::Told(9)]), "{steps:?}");
+    assert_eq!(steps.iter().filter(|it| **it == Step::Wrote).count(), 1);
+}
+
+#[test]
+fn a_copy_to_a_drive_stops_soon() {
+    let Some(drive) = elsewhere() else {
+        return;
+    };
+    let folder = big_file(16 * drain::LEAST);
+    let cancellable = gio::Cancellable::new();
+    let mut dialog = Watching::new();
+    dialog.cancel_at = Some((1, cancellable.clone()));
+    let request = copy(vec![at(&folder, "big")], Location::local(drive.path()));
+    let (done, _) = with_drive(request, &drive, None, &mut dialog, &cancellable);
+    assert_eq!(done, Err(Stop));
+    assert_eq!(
+        dialog.steps.borrow().last(),
+        Some(&Step::Told(drain::LEAST))
+    );
+    assert_eq!(seen(drive.path()), Vec::<String>::new());
+}
+
+fn gone() -> Error {
+    Error::Other("gone".to_owned())
+}
+
+#[test]
+fn a_drive_that_fails_ends_the_copy() {
+    let Some(drive) = elsewhere() else {
+        return;
+    };
+    let into = || Location::local(drive.path());
+    let folder = big_file(3 * drain::LEAST);
+    let mut dialog = Watching::new();
+    let none = gio::Cancellable::new();
+    let request = copy(vec![at(&folder, "big")], into());
+    let done = with_drive(request, &drive, Some(2), &mut dialog, &none);
+    assert_eq!(done, (Err(Stop), Some(gone())));
+    assert_eq!(seen(drive.path()), Vec::<String>::new(), "no half file");
+
+    let folder = tree(&["small"]);
+    let mut dialog = Watching::new();
+    let none = gio::Cancellable::new();
+    let request = copy(vec![at(&folder, "small")], into());
+    let done = with_drive(request, &drive, Some(1), &mut dialog, &none);
+    assert_eq!(done, (Ok(()), Some(gone())));
+}
+
+#[test]
+fn a_cancelled_copy_still_tells_that_the_drive_failed() {
+    let Some(drive) = elsewhere() else {
+        return;
+    };
+    let folder = tree(&["a", "b"]);
+    let cancellable = gio::Cancellable::new();
+    let mut dialog = Watching::new();
+    dialog.cancel_at = Some((1, cancellable.clone()));
+    let files = vec![at(&folder, "a"), at(&folder, "b")];
+    let request = copy(files, Location::local(drive.path()));
+    let done = with_drive(request, &drive, Some(1), &mut dialog, &cancellable);
+    assert_eq!(done, (Err(Stop), Some(gone())));
+}
+
+#[test]
+fn a_move_keeps_its_files_when_the_drive_fails() {
+    let Some(drive) = elsewhere() else {
+        return;
+    };
+    // The small ones wait together with the large one, during which the drive fails once.
+    let folder = big_file(2 * drain::LEAST);
+    grow(folder.path(), &["f/a", "f/b"]);
+    std::fs::rename(folder.path().join("big"), folder.path().join("f/big")).unwrap();
+    for (files, fails) in [("f/a", 1), ("f", 1), ("f", 2)] {
+        let before = seen(folder.path());
+        let mut dialog = Watching::new();
+        let request = move_to(vec![at(&folder, files)], Location::local(drive.path()));
+        let none = gio::Cancellable::new();
+        let done = with_drive(request, &drive, Some(fails), &mut dialog, &none);
+        assert_eq!(done, (Err(Stop), Some(gone())), "{files}");
+        assert!(seen(folder.path()) == before, "{files}");
+        for entry in std::fs::read_dir(drive.path()).unwrap() {
+            let path = entry.unwrap().path();
+            let _ = std::fs::remove_dir_all(&path).or_else(|_| std::fs::remove_file(&path));
+        }
+    }
 }
 
 #[test]

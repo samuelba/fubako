@@ -35,6 +35,7 @@ mod reorder;
 mod search;
 mod settings;
 mod sidebar;
+mod spaces;
 #[cfg(test)]
 mod speed;
 mod splitter;
@@ -55,6 +56,7 @@ use fubako_core::devices::{self, Device as Drive};
 use fubako_core::icons::Icons;
 use fubako_core::ops::{Choice, Remedy};
 use fubako_core::places::{self, Place};
+use fubako_core::space::Space;
 use fubako_core::templates::Template;
 use fubako_core::watch::Watch;
 use fubako_core::{Entry, Error, Location, favorites};
@@ -86,6 +88,7 @@ use keys::Command;
 use keys::bindings::Bindings;
 use menu::Menu;
 use prompt::Prompt;
+use spaces::Spaces;
 use tab::{Tab, Way};
 use thumbs::Thumbs;
 use typing::Typed;
@@ -328,6 +331,10 @@ pub enum Message {
     Connection(connect::Id, connect::Event),
     /// The drives, phones and servers there are.
     Devices(Vec<Drive>),
+    /// It is time to look how full the disks are.
+    Measure,
+    /// How full the disk at this place is, if it tells.
+    Measured(Location, Option<Space>),
     /// Opens or disconnects the device with this id.
     OpenDevice(String),
     RemoveDevice(String),
@@ -376,6 +383,7 @@ pub struct App {
     favorites: HashSet<Location>,
     sections: Vec<sidebar::Section>,
     devices: Vec<Drive>,
+    spaces: Spaces,
     trash_empty: bool,
     connections: Vec<connect::Connection>,
     /// Counts the connections.
@@ -488,6 +496,7 @@ impl App {
             favorites: HashSet::new(),
             sections: sidebar::sections(&[], &[], false),
             devices: Vec::new(),
+            spaces: Spaces::default(),
             trash_empty: false,
             connections: Vec::new(),
             connected: 0,
@@ -600,6 +609,7 @@ impl App {
             Subscription::run(favorite_changes).map(|all| Message::Favorites(Ok(all))),
             Subscription::run(device_changes).map(Message::Devices),
             Subscription::run(trash_changes).map(Message::TrashEmpty),
+            iced::time::every(spaces::OFTEN).map(|_| Message::Measure),
             iced::time::every(release::OFTEN).map(|_| Message::Release(release::Step::Due)),
             window::resize_events().map(|(id, size)| Message::Resized(id, size)),
             window::close_requests().map(Message::CloseRequested),
@@ -632,6 +642,11 @@ impl App {
                 Task::none()
             }
             Message::Release(step) => self.update_release(step),
+            Message::Measure => self.measure_local(),
+            Message::Measured(disk, space) => {
+                self.measured(disk, space);
+                Task::none()
+            }
             Message::Choosing(event) => self.update_choosing(event),
             Message::DesktopChanged(standing, error) => self.desktop_changed(standing, error),
             Message::Glanced(number, content) => {

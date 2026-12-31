@@ -88,7 +88,7 @@ no answer. When there is one, a notice offers
 | **Properties** | Alt+Enter shows size, dates and permissions, calculates the SHA-256 checksum, and sets the program that opens files of this kind. |
 | **Preview** | Space shows the selected file: pictures, text with colors, Markdown, music tags, what is in an archive, how large a folder is, and the thumbnails of videos, PDFs and documents. |
 | **Archives** | Compress to zip, 7z or tar, with a password for the first two. Extract here or to a folder, also RAR, ISO and others if a program for them is installed. |
-| **Network** | Windows shares, SFTP, WebDAV and FTP, with the login kept in the keyring if you like. Drives and phones are in the sidebar. |
+| **Network** | Windows shares, SFTP, WebDAV and FTP, with the login kept in the keyring if you like. Drives and phones are in the sidebar, with a bar that shows how full they are. |
 | **Syncthing** | A badge on each file and folder: up to date, syncing, waiting, failed, paused, ignored or only here. The context menu rescans or pauses a folder. It finds the Syncthing of your user by itself. |
 | **Permissions** | A lock marks what you can read but not change among files that are yours to change, and a cross what you cannot even read. |
 | **Terminal** | F4 opens yours in the folder: Dropshade, COSMIC Terminal, Ptyxis, GNOME Terminal, Konsole, Ghostty, Kitty, Alacritty, WezTerm or a command of your own. |

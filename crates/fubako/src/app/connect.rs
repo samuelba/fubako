@@ -167,6 +167,7 @@ impl App {
             Message::Devices(devices) => {
                 self.devices = devices;
                 self.list_places();
+                return self.measure();
             }
             Message::OpenDevice(id) => return self.open_device(id),
             Message::RemoveDevice(id) => return self.remove_device(id),

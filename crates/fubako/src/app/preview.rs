@@ -11,6 +11,7 @@ use fubako_core::entry::Link;
 use fubako_core::ops::{Conflict, Request, Trouble};
 use fubako_core::search::Outcome;
 use fubako_core::sieve::Rule;
+use fubako_core::space::Space;
 use fubako_core::thumbs::Picture;
 use fubako_core::{Entry, Error, Guard, Location};
 use fubako_ui::art::Art;
@@ -113,6 +114,13 @@ fn furnished(mut app: App, palette: Palette) -> App {
         .map(|path| Bookmark::new(Location::local(path)))
         .into();
     app.list_places();
+    let space = Space {
+        total: 500_000_000_000,
+        free: 139_000_000_000,
+    };
+    for disk in [app.home.clone(), Location::local("/")] {
+        app.measured(disk, Some(space));
+    }
     let tab = app.tab_mut();
     tab.folder.size = Size::new(WINDOW.width - sidebar::WIDTH, WINDOW.height - 80.0);
     tab.free = Some(139_000_000_000);
@@ -322,6 +330,14 @@ async fn servers_and_devices_draw_in_both_schemes() {
     for (palette, scheme) in [(Palette::DARK, "dark"), (Palette::LIGHT, "light")] {
         let mut app = connecting(palette);
         let _ = app.update(Message::Devices(vec![stick(Some("/media/stick"))]));
+        let full = Space {
+            total: 32_000_000_000,
+            free: 900_000_000,
+        };
+        let _ = app.update(Message::Measured(
+            Location::local("/media/stick"),
+            Some(full),
+        ));
         render(&app, &format!("connect-waits-{scheme}"));
         let answer = ask(&mut app, login(false));
         render(&app, &format!("connect-login-{scheme}"));
