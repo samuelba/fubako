@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use fubako_core::Location;
-use fubako_core::sort::Sort;
+use fubako_core::sort::{Sort, SortBy};
 use serde::{Deserialize, Serialize};
 
 use crate::storage::{paths, store};
@@ -19,6 +19,60 @@ pub enum Mode {
     List,
 }
 
+/// The columns the list has beside the name, each known by what it sorts by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "Vec<SortBy>", into = "Vec<SortBy>")]
+pub struct Columns(u16);
+
+impl Columns {
+    /// All there are to choose from, in their order in the list.
+    pub const ALL: [SortBy; 9] = [
+        SortBy::Size,
+        SortBy::Type,
+        SortBy::Modified,
+        SortBy::Created,
+        SortBy::Accessed,
+        SortBy::Owner,
+        SortBy::Group,
+        SortBy::Permissions,
+        SortBy::Octal,
+    ];
+
+    fn bit(column: SortBy) -> u16 {
+        1 << column as u16
+    }
+
+    pub fn has(self, column: SortBy) -> bool {
+        self.0 & Self::bit(column) != 0
+    }
+
+    /// With `column` if it was not there, and without it otherwise.
+    #[must_use]
+    pub fn toggled(self, column: SortBy) -> Self {
+        Self(self.0 ^ Self::bit(column))
+    }
+}
+
+impl Default for Columns {
+    fn default() -> Self {
+        vec![SortBy::Size, SortBy::Type, SortBy::Modified].into()
+    }
+}
+
+impl From<Vec<SortBy>> for Columns {
+    fn from(columns: Vec<SortBy>) -> Self {
+        let chosen = columns.into_iter().filter(|it| Self::ALL.contains(it));
+        Self(chosen.fold(0, |bits, column| bits | Self::bit(column)))
+    }
+}
+
+impl From<Columns> for Vec<SortBy> {
+    fn from(columns: Columns) -> Self {
+        let all = Columns::ALL.into_iter();
+        all.filter(|column| columns.has(*column)).collect()
+    }
+}
+
 /// How a folder looks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -29,6 +83,7 @@ pub struct View {
     /// Steps into [`LIST_ICONS`].
     pub list_zoom: usize,
     pub sort: Sort,
+    pub columns: Columns,
 }
 
 /// The sizes icons can have in the grid.
@@ -43,6 +98,7 @@ impl Default for View {
             grid_zoom: 1,
             list_zoom: 1,
             sort: Sort::default(),
+            columns: Columns::default(),
         }
     }
 }
@@ -177,6 +233,21 @@ mod tests {
         }
         assert_eq!(views.get(&Location::local("/0")), None);
         assert!(views.get(&Location::local("/1")).is_some());
+    }
+
+    #[test]
+    fn columns_are_kept_by_name() {
+        let columns = Columns::default()
+            .toggled(SortBy::Owner)
+            .toggled(SortBy::Type);
+        let view = View { columns, ..list() };
+        let text = ron::to_string(&view).unwrap();
+        assert!(text.contains("columns:[Size,Modified,Owner]"), "{text}");
+        assert_eq!(ron::from_str::<View>(&text).unwrap(), view);
+        let old: View = ron::from_str("(mode: List)").unwrap();
+        assert_eq!(old, list());
+        let none: Columns = ron::from_str("[Name]").unwrap();
+        assert!(!none.has(SortBy::Name) && Vec::from(none).is_empty());
     }
 
     #[test]

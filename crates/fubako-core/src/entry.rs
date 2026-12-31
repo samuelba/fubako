@@ -27,10 +27,16 @@ pub struct Entry {
     pub size: Option<u64>,
     /// Seconds since 1970.
     pub modified: Option<i64>,
+    /// `None` where the disk does not keep it.
+    pub created: Option<i64>,
+    pub accessed: Option<i64>,
     pub hidden: bool,
     pub link: Option<Link>,
     /// The Unix permission bits.
     pub mode: Option<u32>,
+    /// The names of the user and the group it belongs to.
+    pub owner: Option<Arc<str>>,
+    pub group: Option<Arc<str>>,
     /// What the user may not do with it.
     pub guard: Option<Guard>,
     /// It is to come before the others in its folder.
@@ -173,9 +179,13 @@ pub(crate) mod tests {
             }),
             size: None,
             modified: None,
+            created: None,
+            accessed: None,
             hidden: name.starts_with('.'),
             link: None,
             mode: None,
+            owner: None,
+            group: None,
             target: None,
             guard: None,
             pinned: false,

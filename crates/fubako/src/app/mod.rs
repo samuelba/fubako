@@ -74,7 +74,7 @@ use crate::desktop::transfer::{self, Action, Device};
 use crate::desktop::uri_list::Copied;
 use crate::desktop::{activation, appearance, foreign, wayland};
 use crate::storage::settings::{Appearance, Settings, Typing};
-use crate::storage::views::{View, Views};
+use crate::storage::views::{Columns, View, Views};
 use crate::storage::window::Geometry as WindowSize;
 use crate::work;
 use actions::Offer;
@@ -226,6 +226,10 @@ pub enum Message {
     /// What the path asked about with this number turned out to be: a folder, or not.
     PathFound(u64, Location, Result<bool, Error>),
     SortBy(fubako_core::sort::SortBy),
+    /// The menu of the list's header is wanted, at this point of the window.
+    HeaderMenu(Point),
+    /// Shows these columns in the list, and no others.
+    ShowColumns(Columns),
     /// Nothing was typed since the letter with this number.
     TypingEnds(u64),
     /// The toast with this number has been shown long enough.
@@ -750,11 +754,8 @@ impl App {
             Message::PathFound(number, location, found) => {
                 return self.path_found(number, location, found);
             }
-            Message::SortBy(by) => {
-                let view = self.tab().folder.view;
-                let sort = view.sort.toggled(by);
-                return self.set_view(View { sort, ..view });
-            }
+            Message::SortBy(by) => return self.sort_by(by),
+            Message::ShowColumns(columns) => return self.show_columns(columns),
             Message::TypingEnds(letters) => {
                 let over = |typed: &Typed| typed.letters == letters;
                 if self.settings.typing == Typing::Jump && self.typed.as_ref().is_some_and(over) {

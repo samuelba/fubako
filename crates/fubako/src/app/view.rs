@@ -573,11 +573,12 @@ impl App {
                 .on_press_maybe(column.sort().map(Message::SortBy))
                 .into()
         });
-        container(Row::with_children(titles))
+        let header = container(Row::with_children(titles))
+            .width(Length::Fill)
             .height(files::HEADER)
             .padding(Padding::default().left(space::S))
-            .align_y(Alignment::Center)
-            .into()
+            .align_y(Alignment::Center);
+        drops::menus(header, Message::HeaderMenu)
     }
 
     pub(super) fn status_bar<'a>(&'a self, tab: &'a Tab) -> Element<'a, Message> {

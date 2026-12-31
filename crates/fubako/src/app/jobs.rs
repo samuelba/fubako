@@ -228,7 +228,7 @@ impl Job {
     #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)] // it is drawn a few hundred pixels wide
     pub fn share(&self) -> Option<f32> {
         let (files, bytes) = self.progress.total?;
-        let share = |done: u64, all: u64| (all > 0).then(|| (done as f64 / all as f64) as f32);
+        let share = |done: u64, all: u64| (all > 0).then_some((done as f64 / all as f64) as f32);
         let share = share(self.progress.bytes, bytes).or_else(|| share(self.progress.files, files));
         share.map(|share| share.clamp(0.0, 1.0))
     }

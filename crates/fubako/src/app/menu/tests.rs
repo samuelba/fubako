@@ -347,3 +347,60 @@ fn synced_files_have_a_menu_of_their_own() {
     let none = contents::for_files(&[&file], &facts(&here, &[]));
     assert!(!labels(&none).contains(&"Syncthing"));
 }
+
+#[test]
+fn the_header_offers_its_columns_and_the_usual_ones() {
+    use crate::app::columns::Column;
+    use crate::storage::views::Columns;
+    use fubako_core::sort::SortBy;
+
+    let entries = |chosen, shown: &[Column]| -> Vec<Entry> {
+        let items = contents::for_header(chosen, shown).into_iter();
+        let entries = items.filter_map(|item| match item {
+            Item::Entry(entry) => Some(entry),
+            Item::Line => None,
+        });
+        entries.collect()
+    };
+    let checked = |entries: &[Entry]| -> Vec<String> {
+        let checked = entries.iter().filter(|it| it.icon == Some(Icon::Done));
+        checked.map(|entry| entry.label.clone()).collect()
+    };
+    let usual = Columns::default();
+    let shown = [Column::Name, Column::Size, Column::Kind, Column::Modified];
+    let menu = entries(usual, &shown);
+    assert_eq!(checked(&menu), ["Name", "Size", "Type", "Modified"]);
+    assert!(matches!(menu[0].does, Does::Nothing), "the name stays");
+    assert!(matches!(menu.last().unwrap().does, Does::Nothing));
+    assert!(menu.iter().all(|entry| entry.keys.is_empty()));
+
+    let menu = entries(usual.toggled(SortBy::Group), &shown);
+    assert!(checked(&menu).contains(&"Group".to_owned()));
+    let group = menu.iter().find(|entry| entry.label == "Group").unwrap();
+    assert_eq!(group.keys, "no room");
+    assert!(matches!(menu.last().unwrap().does, Does::Send(_)));
+}
+
+#[test]
+fn a_folder_can_be_sorted_by_the_columns_it_shows() {
+    use fubako_core::sort::SortBy;
+
+    let here = Location::local("/srv");
+    let mut facts = facts(&here, &[]);
+    let offers = |facts: &Facts<'_>, label: &str| {
+        let menu = contents::for_folder(facts, false);
+        let find = |items: &[Item], label: &str| {
+            let mut entries = items.iter().filter_map(Item::entry);
+            entries.find(|entry| entry.label == label).cloned()
+        };
+        let Does::Open(orders) = find(&menu, "Sort by").unwrap().does else {
+            panic!("it is a submenu");
+        };
+        find(&orders, label).is_some()
+    };
+    assert!(offers(&facts, "Modified") && !offers(&facts, "Owner"));
+    facts.view.columns = facts.view.columns.toggled(SortBy::Owner);
+    assert!(offers(&facts, "Owner"));
+    facts.view.sort.by = SortBy::Created;
+    assert!(offers(&facts, "Created"), "it is sorted by that");
+}
