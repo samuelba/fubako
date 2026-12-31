@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.0](https://github.com/samuelba/fubako/compare/v0.2.0...v0.3.0) (2026-12-31)
+
+
+### Features
+
+* choose the columns of the list from its header ([8c039ac](https://github.com/samuelba/fubako/commit/8c039ac5a452a6cdd6b739d04c7bdb15d900c816))
+* choose the columns of the list from its header ([d6f1b55](https://github.com/samuelba/fubako/commit/d6f1b5538c1519df246375c5495c0ee83ac94891))
+
 ## [0.2.0](https://github.com/samuelba/fubako/compare/v0.1.0...v0.2.0) (2026-12-31)
 
 
