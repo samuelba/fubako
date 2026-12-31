@@ -287,6 +287,8 @@ pub enum Message {
     /// Shows a file in the folder it is in.
     Reveal(Location),
     PasteInto(Location),
+    /// Files in these folders were pinned or let go, or could not be.
+    Pinned(HashSet<Location>, Result<(), Error>),
     NewFile(Option<Template>),
     /// Runs the user's own action with this place in the settings.
     Act(usize),
@@ -914,6 +916,7 @@ impl App {
             | Command::CopyPath
             | Command::Duplicate
             | Command::Compress
+            | Command::Pin
             | Command::ExtractHere
             | Command::ExtractTo
             | Command::Terminal

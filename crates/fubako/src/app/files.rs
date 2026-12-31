@@ -462,7 +462,10 @@ impl<Message> Files<'_, Message> {
         } else {
             palette.text
         };
-        let name = geometry.name_place(position, name_end(&scene.columns)) + scene.shift;
+        let mut name = geometry.name_place(position, name_end(&scene.columns)) + scene.shift;
+        if list {
+            name.width -= self.draw_marks(renderer, entry, name, scene.view);
+        }
         let setting = if list {
             Setting {
                 size: TEXT,
@@ -550,12 +553,44 @@ impl<Message> Files<'_, Message> {
         });
     }
 
-    /// The badges of an icon: how the file is synced in the lower left corner, and what the user
-    /// may not do with it in the upper right.
+    /// What the user made of a file.
+    fn marks(entry: &Entry) -> impl Iterator<Item = Icon> {
+        entry.pinned.then_some(Icon::Pin).into_iter()
+    }
+
+    /// Those marks at the end of a `name` in the list, where an icon has no room for them. Tells
+    /// how much they take of it.
+    fn draw_marks(
+        &self,
+        renderer: &mut Renderer,
+        entry: &Entry,
+        name: Rectangle,
+        view: Rectangle,
+    ) -> f32 {
+        const SIDE: f32 = 14.0;
+        const BETWEEN: f32 = 6.0;
+        let mut taken = 0.0;
+        for mark in Self::marks(entry) {
+            let corner = Point::new(
+                name.x + name.width - taken - SIDE,
+                name.center_y() - SIDE / 2.0,
+            );
+            let mark = Svg::new(mark.handle()).color(self.palette.accent);
+            let place = Rectangle::new(corner, Size::new(SIDE, SIDE));
+            renderer.draw_svg(mark, place, view);
+            taken += SIDE + BETWEEN;
+        }
+        taken
+    }
+
+    /// The badges of an icon: how the file is synced in the lower left corner, what the user may
+    /// not do with it in the upper right, and what they made of it in the upper left.
     fn draw_badges(&self, renderer: &mut Renderer, scene: &Scene<'_>, position: usize) {
         let entry = self.folder.entry(position);
         let synced = (self.badge)(entry);
-        if synced.is_none() && entry.guard.is_none() {
+        let grid = self.folder.view.mode == Mode::Grid;
+        let mut marks = Self::marks(entry).filter(|_| grid).peekable();
+        if synced.is_none() && entry.guard.is_none() && marks.peek().is_none() {
             return;
         }
         let icon = scene.geometry.icon_place(position) + scene.shift;
@@ -586,6 +621,11 @@ impl<Message> Files<'_, Message> {
             };
             let corner = Point::new(icon.x + icon.width - side + out, icon.y - out);
             draw(corner, side * 0.22, badge, self.palette.muted);
+        }
+        let mut corner = Point::new(icon.x - out, icon.y - out);
+        for mark in marks {
+            draw(corner, side / 2.0, mark, self.palette.accent);
+            corner.x += side * 0.9;
         }
     }
 

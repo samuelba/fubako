@@ -406,6 +406,12 @@ impl Tab {
         self.generation
     }
 
+    /// Ends the listing under way.
+    #[cfg(test)]
+    pub fn listed_now(&mut self) {
+        self.load = None;
+    }
+
     /// Fills the tab as a listing would.
     #[cfg(test)]
     pub fn fill(&mut self, entries: Vec<Entry>) {

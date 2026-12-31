@@ -373,6 +373,25 @@ async fn files_kept_from_the_user_have_a_badge() {
 }
 
 #[tokio::test]
+async fn pinned_files_come_first_with_a_badge() {
+    use super::sync::tests::syncing;
+    for (palette, scheme) in [(Palette::DARK, "dark"), (Palette::LIGHT, "light")] {
+        let mut app = syncing(palette);
+        let mut entries = app.tab().folder.entries().to_vec();
+        for entry in entries.iter_mut().skip(1).step_by(3) {
+            entry.pinned = true;
+            entry.guard = Some(Guard::ReadOnly);
+        }
+        app.tab_mut().fill(entries);
+        open_menu(&mut app, Some(0), Point::new(500.0, 200.0));
+        render(&app, &format!("pins-grid-{scheme}"));
+        app.menu = None;
+        let _ = app.command(Command::Show(Mode::List));
+        render(&app, &format!("pins-list-{scheme}"));
+    }
+}
+
+#[tokio::test]
 async fn two_panes_draw_in_both_schemes() {
     for (palette, scheme) in [(Palette::DARK, "dark"), (Palette::LIGHT, "light")] {
         let mut app = demo(palette);

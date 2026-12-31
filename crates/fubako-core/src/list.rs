@@ -14,11 +14,12 @@ use rustix::fs::{Access, OFlags, access};
 
 use crate::entry::{Link, Trashed};
 use crate::fold::fold;
-use crate::{Entry, Error, Guard, Kind, Location, Result};
+use crate::{Entry, Error, Guard, Kind, Location, Result, pins};
 
 const FOLDER_TYPE: &str = "inode/directory";
 const ATTRIBUTES: &str = "standard::*,time::modified,time::modified-usec,unix::mode,\
-    trash::orig-path,trash::deletion-date,access::can-read,access::can-write";
+    trash::orig-path,trash::deletion-date,access::can-read,access::can-write,\
+    metadata::pinned-to-top";
 const CAN_READ: &str = "access::can-read";
 const CAN_WRITE: &str = "access::can-write";
 
@@ -46,7 +47,10 @@ pub fn entry(location: &Location, cancellable: &gio::Cancellable) -> Result<Entr
             let above = path.parent();
             compare(&mut entry, || above.is_some_and(can_write));
             let [entry] = entry;
-            Ok(entry)
+            Ok(Entry {
+                pinned: pins::is_pinned(path),
+                ..entry
+            })
         }
         Location::Remote(uri) => {
             let info = location
@@ -86,6 +90,23 @@ pub fn free_space(folder: &Location) -> Option<u64> {
 }
 
 fn list_local(folder: &Path, cancellable: &gio::Cancellable) -> Result<Vec<Entry>> {
+    // GIO goes through the whole folder for the pins, so that is done meanwhile.
+    let (entries, pinned) = std::thread::scope(|scope| {
+        let pinned = scope.spawn(|| pins::names(folder, cancellable));
+        let entries = read_local(folder, cancellable);
+        (entries, pinned.join().unwrap_or_default())
+    });
+    let mut entries = entries?;
+    if !pinned.is_empty() {
+        for entry in &mut entries {
+            let name = entry.location.path().and_then(Path::file_name);
+            entry.pinned = name.is_some_and(|name| pinned.contains(name));
+        }
+    }
+    Ok(entries)
+}
+
+fn read_local(folder: &Path, cancellable: &gio::Cancellable) -> Result<Vec<Entry>> {
     let hidden = hidden_names(folder);
     let mut types = Types::default();
     let mut entries = Vec::new();
@@ -194,6 +215,7 @@ fn unknown_entry(
         link: None,
         mode: None,
         guard: None,
+        pinned: false,
         target: None,
         trashed: None,
         name,
@@ -239,6 +261,7 @@ fn local_entry(
         } else {
             guard_of(path, metadata.is_dir())
         },
+        pinned: false,
         target: None,
         trashed: None,
         name,
@@ -379,6 +402,7 @@ fn remote_entry(location: Location, info: &gio::FileInfo) -> Entry {
         .flatten();
     Entry {
         guard: remote_guard(&location, info),
+        pinned: pins::is_marked(info),
         folded: fold(&name),
         kind,
         content_type: match (kind, content_type) {

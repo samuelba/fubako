@@ -92,6 +92,39 @@ async fn late_programs_are_not_for_the_next_menu() {
 }
 
 #[tokio::test]
+async fn files_are_pinned_unless_all_of_them_are() {
+    let mut app = app();
+    let mut entries = app.tab().folder.entries().to_vec();
+    for entry in &mut entries {
+        entry.pinned = entry.name == "notes.md";
+    }
+    app.tab_mut().fill(entries);
+    assert_eq!(app.tab().folder.entry(0).name, "notes.md");
+    let offers = |app: &App, label: &str| format!("{:?}", app.menu).contains(label);
+    right_click(&mut app, Some("notes.md"));
+    assert!(offers(&app, "Unpin") && !offers(&app, "Pin to Top"));
+    select(&mut app, &["notes.md", "main.rs"]);
+    right_click(&mut app, Some("main.rs"));
+    assert!(offers(&app, "Pin to Top") && !offers(&app, "Unpin"));
+}
+
+#[tokio::test]
+async fn a_folder_is_listed_again_once_files_in_it_are_pinned() {
+    let mut app = app();
+    let here = app.tab().location().clone();
+    app.tab_mut().fill(Vec::new());
+    app.tab_mut().listed_now();
+    let pinned = |folder: Location| Message::Pinned(HashSet::from([folder]), Ok(()));
+    let _ = app.update(pinned(Location::local("/elsewhere")));
+    assert!(!app.tab().is_loading());
+    let _ = app.update(pinned(here.clone()));
+    assert!(app.tab().is_loading());
+    assert!(app.toast.is_none());
+    let _ = app.update(Message::Pinned(HashSet::new(), Err(Error::Denied)));
+    assert!(app.toast.is_some());
+}
+
+#[tokio::test]
 async fn compressing_asks_for_a_name_first() {
     let mut app = app();
     select(&mut app, &["notes.md"]);

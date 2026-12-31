@@ -17,6 +17,7 @@ pub mod list;
 pub mod location;
 pub mod mount;
 pub mod ops;
+pub mod pins;
 pub mod places;
 pub mod replace;
 pub mod search;

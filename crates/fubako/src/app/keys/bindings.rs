@@ -110,6 +110,7 @@ pub const GROUPS: &[Group] = &[
             Shortcut::new(Command::Rename, "rename", "Rename", &["F2"]),
             Shortcut::new(Command::Duplicate, "duplicate", "Duplicate", &[]),
             Shortcut::new(Command::MakeLink, "make-link", "Make Link", &["Ctrl+M"]),
+            Shortcut::new(Command::Pin, "pin", "Pin to Top or Unpin", &[]),
             Shortcut::new(Command::Trash, "trash", "Move to Trash", &["Del"]),
             Shortcut::new(Command::Delete, "delete", "Delete for Good", &["Shift+Del"]),
             Shortcut::new(Command::Restore, "restore", "Restore from Trash", &[]),

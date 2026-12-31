@@ -3,6 +3,7 @@
 //! Files are addressed by *position*, their place in the order shown. The selection sticks to the
 //! files, so it survives sorting, filtering and changes on disk.
 
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -243,7 +244,13 @@ impl Folder {
             shown = matches.into_iter().map(|place| shown[place]).collect();
         }
         let sort = self.view.sort;
-        shown.sort_by(|a, b| sort.compare(&self.entries[*a], &self.entries[*b]));
+        shown.sort_by(|a, b| {
+            let (a, b) = (&self.entries[*a], &self.entries[*b]);
+            // Among files found in many folders there is no top.
+            let pins = b.pinned.cmp(&a.pinned);
+            let pins = if self.results { Ordering::Equal } else { pins };
+            pins.then_with(|| sort.compare(a, b))
+        });
         self.shown = shown;
         // What is not shown must not be selected: it could be deleted without being seen.
         let visible: HashSet<usize> = self.shown.iter().copied().collect();
@@ -496,6 +503,7 @@ pub mod tests {
             mode: None,
             target: None,
             guard: None,
+            pinned: false,
             trashed: None,
         }
     }
@@ -526,6 +534,26 @@ pub mod tests {
         folder.show_hidden = true;
         folder.arrange();
         assert_eq!((folder.len(), folder.hidden()), (3, 0));
+    }
+
+    #[test]
+    fn pinned_files_come_first_whatever_the_order() {
+        let mut entries = entries(&["a", "b/", "c/", "d"]);
+        entries[2].pinned = true;
+        entries[3].pinned = true;
+        let mut folder = Folder::new(Location::local("/test"), View::default(), false);
+        folder.fill(entries.clone());
+        let order = |folder: &Folder| -> Vec<String> {
+            let shown = (0..folder.len()).map(|position| folder.entry(position).name.clone());
+            shown.collect()
+        };
+        assert_eq!(order(&folder), ["c", "d", "b", "a"]);
+        folder.view.sort = folder.view.sort.toggled(SortBy::Name);
+        folder.arrange();
+        assert_eq!(order(&folder), ["c", "d", "b", "a"], "folders stay first");
+        let mut found = folder.for_results();
+        found.fill(entries);
+        assert_eq!(order(&found), ["c", "b", "d", "a"], "not among results");
     }
 
     #[test]

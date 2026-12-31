@@ -10,7 +10,7 @@ use rustix::fs::{AtFlags, Dir, Mode, OFlags, StatxFlags, openat, statx, unlinkat
 use rustix::io::Errno;
 
 use super::{Stop, Work, root};
-use crate::{Error, Location, list};
+use crate::{Error, Location, list, pins};
 
 /// A folder open for removing what is in it. Everything below goes through such folders, so a
 /// folder swapped for a link meanwhile is not followed.
@@ -47,7 +47,13 @@ impl Work<'_> {
             Ok(open(rustix::fs::CWD, folder.as_os_str(), true)?)
         })?;
         match opened {
-            Some(folder) => self.delete_in(folder.as_fd(), name, path),
+            Some(folder) => {
+                let gone = self.delete_in(folder.as_fd(), name, path)?;
+                if gone {
+                    pins::forget(path);
+                }
+                Ok(gone)
+            }
             None => Ok(false),
         }
     }

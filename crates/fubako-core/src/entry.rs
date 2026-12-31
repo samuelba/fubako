@@ -33,6 +33,8 @@ pub struct Entry {
     pub mode: Option<u32>,
     /// What the user may not do with it.
     pub guard: Option<Guard>,
+    /// It is to come before the others in its folder.
+    pub pinned: bool,
     /// Where it leads when it is only a pointer, as in Recent and Network.
     pub target: Option<Location>,
     /// Where it was before it went to the trash, and when it did.
@@ -176,6 +178,7 @@ pub(crate) mod tests {
             mode: None,
             target: None,
             guard: None,
+            pinned: false,
             trashed: None,
         }
     }

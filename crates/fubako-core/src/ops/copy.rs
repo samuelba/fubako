@@ -13,7 +13,7 @@ use rustix::fs::{CWD, RenameFlags, renameat_with};
 use rustix::io::Errno;
 
 use super::{Choice, Conflict, Stop, Work, is_tree, names, root};
-use crate::{Entry, Error, Location, list};
+use crate::{Entry, Error, Location, list, pins};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Mode {
@@ -234,6 +234,9 @@ impl Work<'_> {
         {
             self.progress.files += 1;
             self.lasting |= replace;
+            if let (Some(from), Some(to)) = (source.path(), target.path()) {
+                pins::follow(from, to);
+            }
             if record && !replace {
                 self.moved.push((source.clone(), target.clone()));
             }
@@ -271,6 +274,11 @@ impl Work<'_> {
             self.progress.files = files;
         } else {
             self.leave(copied, target)?;
+            if let Some(path) = source.path()
+                && path.symlink_metadata().is_err()
+            {
+                pins::forget(path);
+            }
         }
         Ok(Placed::At(target.clone()))
     }
@@ -464,6 +472,7 @@ impl Work<'_> {
             }
             if let (Some(from), Some(to)) = (file.path(), target.path()) {
                 rename_local(from, to, false)?;
+                pins::follow(from, to);
                 return Ok(target.clone());
             }
             let renamed = file.file().set_display_name(name, Some(work.cancellable))?;
@@ -557,7 +566,9 @@ impl Work<'_> {
                 return;
             };
             let back = match (new.path(), old.path(), old.file_name()) {
-                (Some(from), Some(to), _) => rename_local(from, to, false).map(drop),
+                (Some(from), Some(to), _) => {
+                    rename_local(from, to, false).map(|_| pins::follow(from, to))
+                }
                 (_, _, Some(name)) => new
                     .file()
                     .set_display_name(&name.to_string_lossy(), gio::Cancellable::NONE)

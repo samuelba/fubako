@@ -51,6 +51,8 @@ pub enum Command {
     Cut,
     Paste,
     MakeLink,
+    /// Puts the selected files before the others of their folder, or back among them.
+    Pin,
     Trash,
     /// Removes for good.
     Delete,

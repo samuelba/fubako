@@ -240,7 +240,10 @@ pub fn for_files(files: &[&File], facts: &Facts<'_>) -> Vec<Item> {
         .with(actions(facts, |action| action.fits(files)))
         .with([facts.synced.map(|synced| syncing(synced, facts.sync_page))])
         .with([
+            has(can_pin(facts.here) && !listed, pin(files)),
             folder.and_then(|folder| bookmark(facts, folder.destination())),
+        ])
+        .with([
             has(
                 !listed,
                 command(Icon::Trash, "Move to Trash", Command::Trash),
@@ -248,6 +251,15 @@ pub fn for_files(files: &[&File], facts: &Facts<'_>) -> Vec<Item> {
             Some(command(Icon::Info, "Properties", Command::Properties)),
         ])
         .0
+}
+
+fn pin(files: &[&File]) -> Entry {
+    let (icon, label) = if files.iter().all(|file| file.pinned) {
+        (Icon::Unpin, "Unpin")
+    } else {
+        (Icon::Pin, "Pin to Top")
+    };
+    command(icon, label, Command::Pin)
 }
 
 /// The ways to open `files`, which may be `listed` from other folders.
@@ -300,6 +312,11 @@ fn in_trash(files: &[&File]) -> Vec<Item> {
 /// It only shows what is elsewhere.
 fn is_listing(folder: &Location) -> bool {
     matches!(folder.scheme(), "recent" | "network" | "computer")
+}
+
+/// Whether files in `folder` can come before the others.
+pub fn can_pin(folder: &Location) -> bool {
+    is_real(folder) && folder.scheme() != "admin"
 }
 
 /// A folder that holds the files it shows.

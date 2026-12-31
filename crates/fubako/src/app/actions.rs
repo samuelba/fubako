@@ -7,7 +7,7 @@ use fubako_core::apps;
 use fubako_core::ops::Request;
 use fubako_core::places::Place;
 use fubako_core::templates::{self, Template};
-use fubako_core::{Entry, Error, Location, bookmarks, list, mount};
+use fubako_core::{Entry, Error, Location, bookmarks, list, mount, pins};
 use iced::keyboard::Key;
 use iced::widget::operation;
 use iced::{Point, Task};
@@ -73,6 +73,7 @@ impl App {
             }
             Message::Reveal(file) => return self.reveal(vec![file]),
             Message::PasteInto(folder) => return self.paste(folder),
+            Message::Pinned(folders, done) => return self.pins_changed(&folders, done),
             Message::NewFile(template) => return self.new_file(template),
             Message::Act(index) => return self.run_action(index),
             Message::ExtractInto(archives, Ok(Some(into))) => {
@@ -281,6 +282,7 @@ impl App {
                 }
             }
             Command::Compress => return self.ask_archive(&self.beside()),
+            Command::Pin => return self.toggle_pins(),
             Command::ExtractHere => {
                 let (archives, into) = (self.archives(), None);
                 if !archives.is_empty() {
@@ -347,6 +349,42 @@ impl App {
         let looks = properties.look();
         let number = self.show_prompt(Prompt::Properties(Box::new(properties)));
         looks.map(move |event| Message::Prompt(number, event))
+    }
+
+    /// Puts the selected files before the others of their folder, or back if all of them are.
+    fn toggle_pins(&mut self) -> Task<Message> {
+        let tab = self.tab();
+        let selection = tab.folder.selection();
+        if selection.is_empty() || self.has_pointers() || !contents::can_pin(tab.location()) {
+            return Task::none();
+        }
+        let pinned = !selection.iter().all(|file| file.pinned);
+        let files: Vec<Location> = selection.iter().map(|file| file.location.clone()).collect();
+        let folders: HashSet<Location> = files.iter().filter_map(Location::parent).collect();
+        Task::perform(work::run(move || pins::set(&files, pinned)), move |done| {
+            Message::Pinned(folders.clone(), done.unwrap_or(Err(Error::Cancelled)))
+        })
+    }
+
+    /// Nobody tells of pins, so the folders are listed again.
+    fn pins_changed(
+        &mut self,
+        folders: &HashSet<Location>,
+        done: Result<(), Error>,
+    ) -> Task<Message> {
+        let mut tasks: Vec<_> = self
+            .tabs
+            .iter_mut()
+            .filter(|tab| tab.folder.results || folders.contains(tab.location()))
+            .map(|tab| {
+                let id = tab.id;
+                tab.refresh().map(move |event| Message::Tab(id, event))
+            })
+            .collect();
+        if let Err(error) = done {
+            tasks.push(self.toast(format!("Not everything could be pinned: {error}")));
+        }
+        Task::batch(tasks)
     }
 
     /// Whether some of the selected files only point to others, as recent ones do.
