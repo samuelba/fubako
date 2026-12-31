@@ -341,13 +341,19 @@ fn main_line(complaint: &str) -> String {
     line.unwrap_or("it cannot be read").trim().to_owned()
 }
 
+/// How `7z` tells of a link it did not make: version 23 the second way, later ones the first.
+const REFUSED: [&str; 2] = [
+    "ERROR: Dangerous link path was ignored : ",
+    "ERROR: Dangerous symbolic link path was ignored : ",
+];
+
 /// The links `7z` did not make, with their targets, if that is all it complains about. It refuses
 /// every link that leads upwards.
 fn refused_links(complaint: &str, items: &[Item]) -> Option<Vec<(PathBuf, PathBuf)>> {
     let mut links = Vec::new();
     let lines = complaint.lines().map(str::trim_end);
     for line in lines.filter(|line| !line.is_empty()) {
-        if let Some(refused) = line.strip_prefix("ERROR: Dangerous link path was ignored : ") {
+        if let Some(refused) = REFUSED.iter().find_map(|start| line.strip_prefix(start)) {
             links.push(refused_link(refused, items)?);
         } else {
             // It counts them at the end.
@@ -531,7 +537,7 @@ mod tests {
         let items = [link("a"), link("b : c")];
         let refused = |text: &str| refused_links(text, &items);
         let one = "ERROR: Dangerous link path was ignored : a : ../x";
-        let two = "ERROR: Dangerous link path was ignored : b : c : /y";
+        let two = "ERROR: Dangerous symbolic link path was ignored : b : c : /y";
         let end = "Sub items Errors: 2\n\nArchives with Errors: 1\n\nSub items Errors: 2";
         assert_eq!(
             refused(&format!("\n{one}\n{two}\n\n{end}\n")),

@@ -86,17 +86,18 @@ impl Tree {
     }
 
     /// Takes links, as path in here and target, in place of what another program made of them:
-    /// a link that leads elsewhere, or an empty file.
+    /// a link that leads elsewhere, an empty file, or nothing.
     pub fn link_later(&mut self, links: Vec<(PathBuf, PathBuf)>) -> Result<()> {
         for (path, target) in links {
             let path = self.root().join(path);
-            let Ok(made) = fs::symlink_metadata(&path) else {
-                continue;
-            };
-            if made.is_symlink() || (made.is_file() && made.len() == 0) {
-                fs::remove_file(&path)?;
-                self.links.push((path, target));
+            match fs::symlink_metadata(&path) {
+                Ok(made) if made.is_symlink() || (made.is_file() && made.len() == 0) => {
+                    fs::remove_file(&path)?;
+                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                _ => continue,
             }
+            self.links.push((path, target));
         }
         Ok(())
     }
@@ -337,6 +338,25 @@ mod tests {
         assert_eq!(inside("/etc/passwd"), Some("etc/passwd".into()));
         assert_eq!(inside("a/../../b"), None);
         assert_eq!(inside("."), Some(PathBuf::new()));
+    }
+
+    #[test]
+    fn links_are_made_whatever_another_program_left_there() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut tree = Tree::new(folder.path()).unwrap();
+        let root = tree.root().to_owned();
+        fs::write(root.join("empty"), "").unwrap();
+        fs::write(root.join("full"), "x").unwrap();
+        symlink("elsewhere", root.join("other")).unwrap();
+        let names = ["empty", "full", "other", "missing"];
+        let links = names.map(|name| (name.into(), "target".into()));
+        tree.link_later(links.to_vec()).unwrap();
+        let mut taken: Vec<_> = tree.links.iter().map(|(path, _)| path.clone()).collect();
+        taken.sort();
+        assert_eq!(
+            taken,
+            ["empty", "missing", "other"].map(|name| root.join(name))
+        );
     }
 
     #[test]
