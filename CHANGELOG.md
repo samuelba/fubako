@@ -1,0 +1,37 @@
+# Changelog
+
+## 0.1.0 (2026-12-31)
+
+
+### Features
+
+* a button in the toolbar for a new tab ([fe3dcc6](https://github.com/samuelba/fubako/commit/fe3dcc6ee837bad73a734f32e9a485fac0348cf5))
+* a context menu for the folders in the path bar ([82884b8](https://github.com/samuelba/fubako/commit/82884b828ef72605874bd0bd68583a1d22b8d54e))
+* a context menu with archives, terminals, Open With, root and own actions ([c55ee80](https://github.com/samuelba/fubako/commit/c55ee80fa94dbbcaabd9a0d47551744106083dae))
+* a main menu, and a search everywhere ([692f185](https://github.com/samuelba/fubako/commit/692f185cfa3c9a41ad64d2fdb35ed3df586a709e))
+* badges on files that are read-only or closed to the user ([ae22dcf](https://github.com/samuelba/fubako/commit/ae22dcf729b67e33dcad52400fab64cb511727be))
+* browse folders in tabs, with a path bar, type-ahead and a sidebar ([956ff96](https://github.com/samuelba/fubako/commit/956ff96ce1213b52d0fbe25374696c93c1af3c99))
+* center the name being changed under its icon ([3a7a335](https://github.com/samuelba/fubako/commit/3a7a335668b981875507c9735ef61efe72967092))
+* choose the keys of commands in the settings ([b6f0c99](https://github.com/samuelba/fubako/commit/b6f0c990c845b433daeec76bf2c37073840f8abc))
+* copy, move, rename, trash and undo, with drag and drop ([da47b50](https://github.com/samuelba/fubako/commit/da47b507d45865f3e3e89fa3d474fb78589eaf48))
+* default file manager, settings, installer and signed updates ([2e94d15](https://github.com/samuelba/fubako/commit/2e94d158a8018491b7339c7d02da5fe67f748e1e))
+* drag bookmarks into another order ([02a9312](https://github.com/samuelba/fubako/commit/02a9312d0a631306e540e32b71202bb7fc7dffa2))
+* drag tabs into another order ([d081104](https://github.com/samuelba/fubako/commit/d081104ad203fb93ca6afe1dc4344914fc7c104c))
+* favorites, gathered in one place ([5c00ac6](https://github.com/samuelba/fubako/commit/5c00ac6a0842bc3a94be10069c87afe8378b322c))
+* file dialogs for other programs, fuzzy filter, default apps and checksums ([277996b](https://github.com/samuelba/fubako/commit/277996bfee106bc756826526f2d3b8a074a33286))
+* pin files to the top of their folder ([a9c9fbe](https://github.com/samuelba/fubako/commit/a9c9fbe139c85e50322c80a3704b9a8e2eae2e7b))
+* readable colors, a README with pictures and third-party notices ([860990c](https://github.com/samuelba/fubako/commit/860990c6e615894614a9e73b2a5ece53c2a3f640))
+* scaffold the workspace, with drag and drop and a file clipboard on Wayland ([fce2778](https://github.com/samuelba/fubako/commit/fce2778550cb0f48de2738e129bb1fb8e2d0a40e))
+* servers, drives and phones, with logins and a list of servers used ([b83342a](https://github.com/samuelba/fubako/commit/b83342a4b4d2435473ab475ca03a34ab7f9f6d45))
+* show in the sidebar and the path whether the trash is empty ([779dd17](https://github.com/samuelba/fubako/commit/779dd177662027141403b792335c82f57ca223a8))
+* sync status from Syncthing on files and folders ([d0a1b2b](https://github.com/samuelba/fubako/commit/d0a1b2b656233076a7f08790f80207fba41bb2ea))
+* thumbnails, a preview, search, two panes and renaming many files ([868a555](https://github.com/samuelba/fubako/commit/868a55546619aa6a0ab339df1db92a2f50f4b6bd))
+
+
+### Bug Fixes
+
+* folders under Places are not listed as bookmarks again ([bdcec80](https://github.com/samuelba/fubako/commit/bdcec809f682fc463e107c4d29ba707de2c0094b))
+* links in archives unpacked by 7-Zip 23 ([7d86b25](https://github.com/samuelba/fubako/commit/7d86b25ea31fbfbd660c1842c6a9598e18c01dcb))
+* mark every row of the sidebar that stands for the open folder ([337cb56](https://github.com/samuelba/fubako/commit/337cb56bd17f4dd84bec5a9a24c499ec6c1b34f4))
+* tell a new file from a deleted one with the same number ([97f9225](https://github.com/samuelba/fubako/commit/97f922506d9f28fcd5a47377bba3568c270c5450))
+* the same thin scrollbar in the sidebar and all other lists ([ccbb043](https://github.com/samuelba/fubako/commit/ccbb04340075351f2ea3da57e30612333996e3ad))
