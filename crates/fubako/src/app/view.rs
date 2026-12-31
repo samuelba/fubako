@@ -64,6 +64,7 @@ impl App {
                 };
                 let side = sidebar::view(
                     &self.sections,
+                    &self.spaces,
                     self.tab().location(),
                     self.palette,
                     &drop,

@@ -208,7 +208,7 @@ impl App {
             return Task::none();
         };
         let job = self.jobs.remove(index);
-        let mut tasks = vec![self.close_when_idle()];
+        let mut tasks = vec![self.close_when_idle(), self.measure()];
         if done.change.is_some() || done.lasting {
             // It may offer to undo what was the last change until now.
             self.toast = self.toast.take().filter(|toast| toast.action.is_none());

@@ -4,16 +4,27 @@ use fubako_core::Location;
 use fubako_core::bookmarks::Bookmark;
 use fubako_core::devices::{Device, Kind};
 use fubako_core::places::Place;
+use fubako_core::space::Space;
 use fubako_ui::icon::Icon;
 use fubako_ui::{Palette, space, widget};
-use iced::widget::{Column, button, container, mouse_area, row, scrollable, text};
-use iced::{Alignment, Element, Font, Length, font};
+use iced::widget::{
+    Column, button, column, container, mouse_area, progress_bar, row, scrollable, text,
+};
+use iced::{Alignment, Background, Border, Element, Font, Length, Padding, font};
 
 use super::reorder::{Axis, reorder};
-use super::{drops, style};
+use super::spaces::Spaces;
+use super::{drops, format, style};
 
 pub const WIDTH: f32 = 204.0;
 const BOOKMARKS: &str = "Bookmarks";
+const ICON: f32 = 16.0;
+const BESIDE_ICON: f32 = space::S + 2.0;
+/// The space above and below what is in a row.
+const AROUND: f32 = 6.0;
+/// How thick the bar is that shows how full a disk is.
+const BAR: f32 = 2.0;
+const ABOVE_BAR: f32 = 1.0;
 
 /// A row of the sidebar.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,6 +34,8 @@ pub struct Item {
     pub leads: Leads,
     /// The device that can be removed here, and how that is called.
     pub eject: Option<(String, &'static str)>,
+    /// How full the disk is that this is on, is shown.
+    measured: bool,
 }
 
 /// What a click on a row does.
@@ -42,7 +55,13 @@ impl Item {
             label: label.into(),
             leads,
             eject: None,
+            measured: false,
         }
+    }
+
+    /// Where to look how full the disk is, if that is shown.
+    pub fn disk(&self) -> Option<&Location> {
+        self.location().filter(|_| self.measured)
     }
 
     fn location(&self) -> Option<&Location> {
@@ -104,6 +123,8 @@ fn device(device: &Device) -> Item {
     let removable = device.removable.then(|| device.id.clone());
     Item {
         eject: removable.map(|id| (id, removal(device.kind))),
+        // Nothing can be added to most discs, so they are always full.
+        measured: device.kind != Kind::Disc,
         ..Item::new(icon, device.name.clone(), leads)
     }
 }
@@ -127,7 +148,10 @@ pub fn sections(bookmarks: &[Bookmark], devices: &[Device], trash_empty: bool) -
             Place::Trash => trash_icon(trash_empty),
             _ => icon(place),
         };
-        Some(Item::new(icon, place.name(), leads))
+        Some(Item {
+            measured: matches!(place, Place::Home | Place::Computer),
+            ..Item::new(icon, place.name(), leads)
+        })
     };
     let mut sections = vec![Section {
         title: "Places",
@@ -189,6 +213,7 @@ pub struct Does<Message> {
 
 pub fn view<'a, Message: Clone + 'a>(
     sections: &[Section],
+    spaces: &Spaces,
     current: &Location,
     palette: Palette,
     drop: &Drop<Message>,
@@ -212,7 +237,8 @@ pub fn view<'a, Message: Clone + 'a>(
         }));
         let rows = section.items.iter().enumerate().map(|(index, item)| {
             let on = item.stands_for(current);
-            row_of(item, (number, index), on, palette, drop, does)
+            let space = item.disk().and_then(|disk| spaces.of(disk));
+            row_of(item, space, (number, index), on, palette, drop, does)
         });
         let rows = Column::with_children(rows).spacing(1);
         list = list.push(if section.title == BOOKMARKS {
@@ -243,6 +269,7 @@ pub fn view<'a, Message: Clone + 'a>(
 /// The row of `item`, which is `on` when it stands for the open folder.
 fn row_of<'a, Message: Clone + 'a>(
     item: &Item,
+    space: Option<Space>,
     at: (usize, usize),
     on: bool,
     palette: Palette,
@@ -260,14 +287,22 @@ fn row_of<'a, Message: Clone + 'a>(
         .color(palette.text)
         .wrapping(text::Wrapping::None);
     let content = row![
-        style::icon(item.icon, 16.0, tone),
+        style::icon(item.icon, ICON, tone),
         container(label).clip(true).width(Length::Fill),
     ]
-    .spacing(space::S + 2.0)
+    .spacing(BESIDE_ICON)
     .align_y(Alignment::Center);
+    // The bar is in the space below, so that all rows are as high.
+    let (content, below) = match space {
+        Some(space) => (
+            column![content, bar(space, palette)].spacing(ABOVE_BAR),
+            AROUND - ABOVE_BAR - BAR,
+        ),
+        None => (column![content], AROUND),
+    };
     let entry = button(content)
         .width(Length::Fill)
-        .padding([6.0, space::S])
+        .padding(Padding::from([AROUND, space::S]).bottom(below))
         .style(widget::ghost(palette, fill))
         .on_press((does.go)(item.leads.clone()));
     let mut entry: Element<'a, Message> = entry.into();
@@ -280,12 +315,37 @@ fn row_of<'a, Message: Clone + 'a>(
             on_over(at, over.then(|| location.clone()))
         });
     }
+    if let Some(space) = space {
+        entry = widget::hint(entry, left(space), palette);
+    }
     if let Some((id, label)) = &item.eject {
         let eject = Some((does.eject)(id.clone()));
         let eject = widget::small_icon_button(Icon::Eject, *label, palette, eject);
         entry = row![entry, eject].align_y(Alignment::Center).into();
     }
     entry
+}
+
+/// Shows below the name of a disk how full it is.
+fn bar<'a, Message: 'a>(space: Space, palette: Palette) -> Element<'a, Message> {
+    let bar = progress_bar(0.0..=1.0, space.used())
+        .girth(BAR)
+        .style(move |_| progress_bar::Style {
+            background: Background::Color(palette.muted.scale_alpha(0.25)),
+            bar: Background::Color(palette.accent),
+            border: Border {
+                radius: (BAR / 2.0).into(),
+                ..Border::default()
+            },
+        });
+    container(bar)
+        .padding(Padding::ZERO.left(ICON + BESIDE_ICON))
+        .into()
+}
+
+fn left(space: Space) -> String {
+    let (free, total) = (format::size(space.free), format::size(space.total));
+    format!("{free} free of {total}")
 }
 
 #[cfg(test)]
@@ -330,6 +390,38 @@ mod tests {
         (stick.folder, stick.removable) = (Some(folder.clone()), true);
         assert_eq!(row(&stick).leads, Leads::To(folder));
         assert_eq!(row(&stick).eject, Some(("stick".to_owned(), "Eject")));
+    }
+
+    #[test]
+    fn disks_show_how_full_they_are() {
+        let device = |name: &str, kind| Device {
+            id: name.to_owned(),
+            name: name.to_owned(),
+            kind,
+            folder: Some(Location::local(format!("/media/{name}"))),
+            root: None,
+            removable: true,
+        };
+        let away = Device {
+            folder: None,
+            ..device("away", Kind::Usb)
+        };
+        let devices = [device("stick", Kind::Usb), device("dvd", Kind::Disc), away];
+        let bookmark = Bookmark::new(Location::local("/srv/work"));
+        let sections = sections(&[bookmark], &devices, false);
+        let items = sections.iter().flat_map(|section| &section.items);
+        let disks = items.filter(|item| item.disk().is_some());
+        let disks: Vec<&str> = disks.map(|item| item.label.as_str()).collect();
+        assert_eq!(disks, ["Home", "File System", "stick"]);
+    }
+
+    #[test]
+    fn what_is_left_is_told_in_words() {
+        let space = Space {
+            total: 2_000_000_000_000,
+            free: 139_000_000_000,
+        };
+        assert_eq!(left(space), "139.0 GB free of 2.0 TB");
     }
 
     #[test]
