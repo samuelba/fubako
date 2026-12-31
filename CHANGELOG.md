@@ -5,13 +5,12 @@
 
 ### Features
 
-* show how full disks are in the sidebar ([1230ffe](https://github.com/samuelba/fubako/commit/1230ffe6edfcd84781c3f8b79afd3521063e9fbf))
-* show how full disks are in the sidebar ([4eb931b](https://github.com/samuelba/fubako/commit/4eb931be5530d48cf5eb07a9a88ae85e0af13a7f))
+* show how full disks are in the sidebar (@samuelba) ([4eb931b](https://github.com/samuelba/fubako/commit/4eb931be5530d48cf5eb07a9a88ae85e0af13a7f))
 
 
 ### Bug Fixes
 
-* show real progress when copying to removable drives ([b3629a9](https://github.com/samuelba/fubako/commit/b3629a9cc8b4719949f9074d026d059d91487254))
+* show real progress when copying to removable drives (@samuelba) ([b3629a9](https://github.com/samuelba/fubako/commit/b3629a9cc8b4719949f9074d026d059d91487254))
 
 ## 0.1.0 (2026-12-31)
 
