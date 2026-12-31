@@ -22,7 +22,7 @@ use iced::{
 
 use super::columns::{self, Column};
 use super::folder::Folder;
-use super::geometry::{BAR, Geometry, Hit, LINE, NAME_LINES, TEXT};
+use super::geometry::{BAR, BESIDE_BAR, Geometry, Hit, LINE, NAME_LINES, TEXT};
 use super::icons::Picture;
 use super::label::{Labels, Setting};
 use super::thumbs::Thumb;
@@ -215,9 +215,9 @@ fn handle(geometry: &Geometry, bounds: Rectangle, scroll: f32) -> Option<Rectang
     let height = (bounds.height * bounds.height / geometry.height()).max(32.0);
     let height = height.min(bounds.height);
     Some(Rectangle {
-        x: bounds.x + bounds.width - BAR + 3.0,
+        x: bounds.x + bounds.width - BAR + BESIDE_BAR,
         y: bounds.y + (bounds.height - height) * scroll / furthest,
-        width: BAR - 6.0,
+        width: BAR - 2.0 * BESIDE_BAR,
         height,
     })
 }

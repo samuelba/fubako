@@ -165,6 +165,7 @@ impl Programs {
         let list = scrollable(Column::with_children(rows).padding([0.0, space::S]))
             .width(Length::Fill)
             .height(HEIGHT)
+            .direction(style::down())
             .style(style::scroller(palette));
         let error = self.error.as_ref().map(|error| {
             let color = widget::distinct(palette.danger, error);

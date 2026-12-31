@@ -255,9 +255,7 @@ impl Rename {
             list = list.push(text(words).size(12).color(color));
         }
         scrollable(container(list).padding(space::S).width(Length::Fill))
-            .direction(scrollable::Direction::Vertical(
-                scrollable::Scrollbar::new().width(4).scroller_width(4),
-            ))
+            .direction(style::down())
             .style(style::scroller(palette))
             .height(LIST_HEIGHT)
             .width(Length::Fill)

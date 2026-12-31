@@ -239,6 +239,7 @@ pub fn view<'a, Message: Clone + 'a>(
     }
     let list = container(
         scrollable(list)
+            .direction(style::down())
             .style(style::scroller(palette))
             .height(Length::Fill),
     )

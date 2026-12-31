@@ -11,6 +11,8 @@ use crate::storage::views::{Mode, View};
 const EDGE: f32 = 8.0;
 /// The strip at the right the scrollbar is in.
 pub const BAR: f32 = 12.0;
+/// The space on either side of it there.
+pub const BESIDE_BAR: f32 = 3.0;
 /// The text size of names, and the height of their lines.
 pub const TEXT: f32 = 13.0;
 pub const LINE: f32 = 17.0;

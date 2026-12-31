@@ -101,6 +101,7 @@ impl OpenWith {
             .id(list())
             .width(Length::Fill)
             .height(HEIGHT)
+            .direction(style::down())
             .style(style::scroller(palette));
         let mut fields = column![search, programs].spacing(space::M);
         if let Some(kind) = &self.kind {

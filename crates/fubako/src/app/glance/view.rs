@@ -7,7 +7,7 @@ use fubako_core::{Entry, Location};
 use fubako_ui::icon::Icon;
 use fubako_ui::widget::{distinct, readable};
 use fubako_ui::{Palette, radius, space};
-use iced::widget::scrollable::{Direction, Scrollbar};
+use iced::widget::scrollable::Direction;
 use iced::widget::text::{Span, Wrapping};
 use iced::widget::{
     Column, column, container, image, markdown, rich_text, row, scrollable, space as gap, span,
@@ -100,6 +100,7 @@ impl App {
         };
         let body = container(body).padding(space::M).width(Length::Fill);
         scrollable(body)
+            .direction(style::down())
             .style(style::scroller(palette))
             .height(Length::Fill)
             .into()
@@ -219,7 +220,7 @@ fn page(
     palette: Palette,
     wide: bool,
 ) -> container::Container<'_, Message> {
-    let bar = Scrollbar::new().width(8).scroller_width(6);
+    let bar = style::bar();
     let direction = if wide {
         Direction::Both {
             vertical: bar,
@@ -313,7 +314,7 @@ impl<'a> markdown::Viewer<'a, Message> for Viewer {
             .color(color)
             .font(Font::MONOSPACE)
             .wrapping(Wrapping::None);
-        let bar = Scrollbar::new().width(4).scroller_width(4);
+        let bar = style::bar();
         let scrolled = scrollable(container(code).padding(space::S + 2.0))
             .direction(Direction::Horizontal(bar))
             .style(style::scroller(palette));

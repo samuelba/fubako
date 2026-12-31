@@ -5,6 +5,8 @@ use fubako_ui::{Palette, Scheme, radius};
 use iced::widget::{checkbox, container, scrollable, svg, text, text_input};
 use iced::{Background, Border, Color, Element, Theme};
 
+use super::geometry;
+
 /// An iced theme built from `palette`, so stock widgets match the custom ones.
 pub fn theme(palette: Palette) -> Theme {
     let name = match palette.scheme {
@@ -116,6 +118,19 @@ pub fn side(palette: Palette) -> impl Fn(&Theme) -> container::Style {
 }
 
 /// A scrollbar as thin as the one beside the files.
+pub fn bar() -> scrollable::Scrollbar {
+    let width = geometry::BAR - 2.0 * geometry::BESIDE_BAR;
+    scrollable::Scrollbar::new()
+        .width(width)
+        .scroller_width(width)
+}
+
+/// Lets a list scroll up and down with such a bar.
+pub fn down() -> scrollable::Direction {
+    scrollable::Direction::Vertical(bar())
+}
+
+/// The look of that bar, which shows only while the pointer is there.
 pub fn scroller(palette: Palette) -> impl Fn(&Theme, scrollable::Status) -> scrollable::Style {
     move |theme, status| {
         let strength = match status {

@@ -82,9 +82,8 @@ fn card(
     window: Size,
     palette: Palette,
 ) -> Element<'_, Message> {
-    let bar = scrollable::Scrollbar::new().width(4).scroller_width(4);
     let entries = entries
-        .direction(scrollable::Direction::Vertical(bar))
+        .direction(style::down())
         .style(style::scroller(palette));
     let card = container(entries)
         .padding([place::PADDING, 0.0])

@@ -77,9 +77,7 @@ impl App {
         };
         // It scrolls in a window that is too small for it.
         let content = scrollable(container(content).padding(space::XL))
-            .direction(scrollable::Direction::Vertical(
-                scrollable::Scrollbar::new().width(4).scroller_width(4),
-            ))
+            .direction(style::down())
             .style(style::scroller(palette));
         let card = container(content)
             .id(card())
