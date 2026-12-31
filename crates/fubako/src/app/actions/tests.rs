@@ -337,6 +337,21 @@ async fn a_place_in_the_sidebar_has_a_menu_where_it_was_clicked() {
     assert!(format!("{menu:?}").contains("Remove Bookmark"));
 }
 
+#[test]
+fn a_bookmark_moves_before_another_or_to_the_end() {
+    let at = |path: &str| Location::local(path);
+    let order = || ["/a", "/b", "/c"].map(at).into_iter();
+    for (moved, before, after) in [
+        ("/a", Some("/c"), ["/b", "/a", "/c"]),
+        ("/c", Some("/a"), ["/c", "/a", "/b"]),
+        ("/a", None, ["/b", "/c", "/a"]),
+        ("/a", Some("/gone"), ["/b", "/c", "/a"]),
+    ] {
+        let found = super::reordered(order(), &at(moved), before.map(at).as_ref());
+        assert_eq!(found, after.map(at), "{moved} {before:?}");
+    }
+}
+
 #[tokio::test]
 async fn a_place_is_not_bookmarked_as_well() {
     let mut app = app();

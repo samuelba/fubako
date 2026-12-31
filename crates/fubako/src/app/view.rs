@@ -77,6 +77,7 @@ impl App {
                         open_tab: Message::OpenTab,
                         menu: Message::PlaceMenu,
                         menu_at: Message::PlaceMenuAt,
+                        reorder: Message::MoveBookmark,
                     },
                 );
                 row![side, folder].into()

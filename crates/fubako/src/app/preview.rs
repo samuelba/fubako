@@ -198,11 +198,26 @@ fn render(app: &App, name: &str) {
 }
 
 fn render_at(app: &App, name: &str, size: Size) {
+    render_after(app, name, size, &[]);
+}
+
+/// Draws the window after the button went down at the first point, and the pointer to the others.
+fn render_after(app: &App, name: &str, size: Size, points: &[Point]) {
+    use iced::mouse::{Button, Event as Mouse};
     // Vulkan's loader crashes when two threads load the drivers at once.
     static DRAWING: Mutex<()> = Mutex::new(());
     let _alone = DRAWING.lock().unwrap_or_else(PoisonError::into_inner);
     let settings = iced::Settings::default();
     let mut simulator = iced_test::Simulator::with_size(settings, size, app.view());
+    for (index, position) in points.iter().copied().enumerate() {
+        simulator.point_at(position);
+        let event = if index == 0 {
+            Mouse::ButtonPressed(Button::Left)
+        } else {
+            Mouse::CursorMoved { position }
+        };
+        let _ = simulator.simulate([iced::Event::Mouse(event)]);
+    }
     let snapshot = simulator.snapshot(&app.theme).expect("the window draws");
     let Ok(folder) = std::env::var("FUBAKO_PREVIEW") else {
         return;
@@ -404,6 +419,26 @@ async fn searches_draw() {
     let event = (app.tab().generation(), tab::Event::Search(done));
     let _ = app.update(Message::Tab(app.tab().id, event));
     render(&app, "search-nothing");
+}
+
+#[tokio::test]
+async fn a_bookmark_draws_while_it_is_dragged() {
+    for (palette, name) in [(Palette::DARK, "drag-dark"), (Palette::LIGHT, "drag-light")] {
+        let mut app = demo(palette);
+        let paths = [
+            "/srv/projects",
+            "/srv/photos/2026",
+            "/srv/music",
+            "/srv/work",
+        ];
+        app.bookmarks = paths
+            .map(|path| Bookmark::new(Location::local(path)))
+            .into();
+        app.sections = sidebar::sections(&app.bookmarks, &app.devices);
+        let points = [(60.0, 399.0), (70.0, 420.0), (74.0, 470.0)];
+        let points = points.map(|(x, y)| Point::new(x, y));
+        render_after(&app, name, WINDOW, &points);
+    }
 }
 
 #[tokio::test]

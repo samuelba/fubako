@@ -68,6 +68,29 @@ pub fn toggle(path: &Path, location: &Location) -> Result<bool> {
     Ok(added)
 }
 
+/// Puts the bookmarks of the folders in `order` in that order, in the lines they have now. All
+/// other lines stay where they are: which bookmarks Nemo shows as places goes by their line.
+pub fn arrange(path: &Path, order: &[Location]) -> Result<()> {
+    let file = read(path)?;
+    let mut all: Vec<Vec<u8>> = lines(&file).map(<[u8]>::to_vec).collect();
+    if let Some(last) = all.last_mut().filter(|line| !line.ends_with(b"\n")) {
+        last.push(b'\n');
+    }
+    let rank = |line: &Vec<u8>| {
+        let bookmark = Bookmark::read(line)?;
+        order.iter().position(|it| *it == bookmark.location)
+    };
+    let places: Vec<usize> = (0..all.len())
+        .filter(|line| rank(&all[*line]).is_some())
+        .collect();
+    let mut sorted: Vec<_> = places.iter().map(|line| all[*line].clone()).collect();
+    sorted.sort_by_key(rank);
+    for (place, line) in places.into_iter().zip(sorted) {
+        all[place] = line;
+    }
+    Ok(crate::replace::write(path, all.concat())?)
+}
+
 /// No file means no bookmarks yet. Any other failure must not look the same, or the next change
 /// would write over the bookmarks there are.
 fn read(path: &Path) -> Result<Vec<u8>> {
@@ -105,10 +128,24 @@ mod tests {
     }
 
     #[test]
+    fn another_order_uses_the_same_lines() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("bookmarks");
+        std::fs::write(&path, FILE).unwrap();
+        let photos = Location::from_uri("smb://nas/photos").unwrap();
+        let order = [photos, Location::local("/gone"), Location::local("/srv/x")];
+        arrange(&path, &order).unwrap();
+        let expected = b"file:///home/me/My%20Files\nsmb://nas/photos Photos\n\
+                         /not/a/uri\nfile:///caf\xe9 Latin\nfile:///srv/x Work stuff\n";
+        assert_eq!(std::fs::read(&path).unwrap(), expected);
+    }
+
+    #[test]
     fn bookmarks_that_cannot_be_read_are_not_written_over() {
         let folder = tempfile::tempdir().unwrap();
         assert!(load(folder.path()).is_err());
         assert!(toggle(folder.path(), &Location::local("/x")).is_err());
+        assert!(arrange(folder.path(), &[]).is_err());
     }
 
     #[test]

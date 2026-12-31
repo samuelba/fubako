@@ -31,6 +31,7 @@ mod preview;
 mod programs;
 mod prompt;
 mod release;
+mod reorder;
 mod search;
 mod settings;
 mod sidebar;
@@ -272,6 +273,8 @@ pub enum Message {
     PasswordDone(jobs::Id),
     /// Bookmarks a folder, or takes its bookmark away.
     Bookmark(Location),
+    /// Puts the bookmark of a folder before that of another, or last.
+    MoveBookmark(Location, Option<Location>),
     /// Shows a file in the folder it is in.
     Reveal(Location),
     PasteInto(Location),

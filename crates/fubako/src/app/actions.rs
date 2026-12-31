@@ -1,6 +1,7 @@
 //! The context menu, and what is behind its entries.
 
 use std::collections::HashSet;
+use std::path::Path;
 
 use fubako_core::apps;
 use fubako_core::ops::Request;
@@ -20,7 +21,7 @@ use super::menu::{self, Item, Menu, Then};
 use super::programs::{self, Program};
 use super::prompt::{self, Prompt, compress, open_with, properties::Properties};
 use super::tab::Way;
-use super::{App, Message};
+use super::{App, Message, sidebar};
 use crate::chooser::{Ask, What};
 use crate::desktop::terminal::{self, Words};
 use crate::work;
@@ -64,6 +65,9 @@ impl App {
             Message::PasswordShown(id, shown) => self.password_shown(id, shown),
             Message::PasswordDone(id) => self.password_done(id),
             Message::Bookmark(location) => return self.toggle_bookmark(&location),
+            Message::MoveBookmark(moved, before) => {
+                return self.move_bookmark(&moved, before.as_ref());
+            }
             Message::Reveal(file) => return self.reveal(vec![file]),
             Message::PasteInto(folder) => return self.paste(folder),
             Message::NewFile(template) => return self.new_file(template),
@@ -458,13 +462,42 @@ impl App {
             Ok(false) => format!("“{name}” is no longer bookmarked"),
             Err(error) => format!("The bookmarks could not be changed: {error}"),
         };
-        // A file that is a link is not watched where it leads.
-        if let Ok(bookmarks) = bookmarks::load(&path) {
+        self.read_bookmarks(&path);
+        self.toast(done)
+    }
+
+    fn move_bookmark(&mut self, moved: &Location, before: Option<&Location>) -> Task<Message> {
+        let Some(path) = super::bookmark_file() else {
+            return Task::none();
+        };
+        let order = sidebar::own(&self.bookmarks).map(|bookmark| bookmark.location.clone());
+        let done = bookmarks::arrange(&path, &reordered(order, moved, before));
+        self.read_bookmarks(&path);
+        match done {
+            Ok(()) => Task::none(),
+            Err(error) => self.toast(format!("The bookmarks could not be changed: {error}")),
+        }
+    }
+
+    /// A file that is a link is not watched where it leads, so it is read after each change.
+    fn read_bookmarks(&mut self, path: &Path) {
+        if let Ok(bookmarks) = bookmarks::load(path) {
             self.bookmarks = bookmarks;
             self.list_places();
         }
-        self.toast(done)
     }
+}
+
+/// `order` with `moved` before another, or last.
+fn reordered(
+    order: impl Iterator<Item = Location>,
+    moved: &Location,
+    before: Option<&Location>,
+) -> Vec<Location> {
+    let mut order: Vec<_> = order.filter(|it| it != moved).collect();
+    let place = before.and_then(|before| order.iter().position(|it| it == before));
+    order.insert(place.unwrap_or(order.len()), moved.clone());
+    order
 }
 
 /// Whether `folder` can be opened as root.

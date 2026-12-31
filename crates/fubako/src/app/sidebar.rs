@@ -9,9 +9,11 @@ use fubako_ui::{Palette, space, widget};
 use iced::widget::{Column, button, container, mouse_area, row, scrollable, text};
 use iced::{Alignment, Element, Font, Length, font};
 
+use super::reorder::reorder;
 use super::{drops, style};
 
 pub const WIDTH: f32 = 204.0;
+const BOOKMARKS: &str = "Bookmarks";
 
 /// A row of the sidebar.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -137,7 +139,7 @@ pub fn sections(bookmarks: &[Bookmark], devices: &[Device]) -> Vec<Section> {
             Item::new(icon, bookmark.label(), Leads::To(bookmark.location.clone()))
         });
         sections.push(Section {
-            title: "Bookmarks",
+            title: BOOKMARKS,
             items: items.collect(),
         });
     }
@@ -172,6 +174,8 @@ pub struct Does<Message> {
     pub menu: fn(Location) -> Message,
     /// Where in the window the menu asked for before this is to be.
     pub menu_at: fn(iced::Point) -> Message,
+    /// A bookmark is dragged before another, or to the end.
+    pub reorder: fn(Location, Option<Location>) -> Message,
 }
 
 pub fn view<'a, Message: Clone + 'a>(
@@ -197,46 +201,17 @@ pub fn view<'a, Message: Clone + 'a>(
             left: space::S,
             right: 0.0,
         }));
-        for (index, item) in section.items.iter().enumerate() {
+        let rows = section.items.iter().enumerate().map(|(index, item)| {
             let on = item.stands_for(current);
-            let fill = if drop.target == Some((number, index)) {
-                Some(palette.accent.scale_alpha(0.30))
-            } else {
-                on.then_some(palette.surface[2])
-            };
-            let tone = if on { palette.accent } else { palette.muted };
-            let label = text(item.label.clone())
-                .size(13)
-                .color(palette.text)
-                .wrapping(text::Wrapping::None);
-            let content = row![
-                style::icon(item.icon, 16.0, tone),
-                container(label).clip(true).width(Length::Fill),
-            ]
-            .spacing(space::S + 2.0)
-            .align_y(Alignment::Center);
-            let entry = button(content)
-                .width(Length::Fill)
-                .padding([6.0, space::S])
-                .style(widget::ghost(palette, fill))
-                .on_press((does.go)(item.leads.clone()));
-            let mut entry: Element<'a, Message> = entry.into();
-            if let Some(location) = item.location() {
-                let area = mouse_area(entry)
-                    .on_middle_press((does.open_tab)(location.clone()))
-                    .on_right_press((does.menu)(location.clone()));
-                let (on_over, location) = (drop.on_over, location.clone());
-                entry = drops::zone(area, drop.dragging, move |over| {
-                    on_over((number, index), over.then(|| location.clone()))
-                });
-            }
-            if let Some((id, label)) = &item.eject {
-                let eject = Some((does.eject)(id.clone()));
-                let eject = widget::small_icon_button(Icon::Eject, label, palette, eject);
-                entry = row![entry, eject].align_y(Alignment::Center).into();
-            }
-            list = list.push(entry);
-        }
+            row_of(item, (number, index), on, palette, drop, does)
+        });
+        let rows = Column::with_children(rows).spacing(1);
+        list = list.push(if section.title == BOOKMARKS {
+            let keys = section.items.iter().filter_map(Item::location);
+            reorder(rows, keys.cloned().collect(), palette, does.reorder)
+        } else {
+            rows.into()
+        });
     }
     let list = container(
         scrollable(list)
@@ -248,6 +223,54 @@ pub fn view<'a, Message: Clone + 'a>(
     .height(Length::Fill)
     .style(style::side(palette));
     drops::menus(list, does.menu_at)
+}
+
+/// The row of `item`, which is `on` when it stands for the open folder.
+fn row_of<'a, Message: Clone + 'a>(
+    item: &Item,
+    at: (usize, usize),
+    on: bool,
+    palette: Palette,
+    drop: &Drop<Message>,
+    does: &Does<Message>,
+) -> Element<'a, Message> {
+    let fill = if drop.target == Some(at) {
+        Some(palette.accent.scale_alpha(0.30))
+    } else {
+        on.then_some(palette.surface[2])
+    };
+    let tone = if on { palette.accent } else { palette.muted };
+    let label = text(item.label.clone())
+        .size(13)
+        .color(palette.text)
+        .wrapping(text::Wrapping::None);
+    let content = row![
+        style::icon(item.icon, 16.0, tone),
+        container(label).clip(true).width(Length::Fill),
+    ]
+    .spacing(space::S + 2.0)
+    .align_y(Alignment::Center);
+    let entry = button(content)
+        .width(Length::Fill)
+        .padding([6.0, space::S])
+        .style(widget::ghost(palette, fill))
+        .on_press((does.go)(item.leads.clone()));
+    let mut entry: Element<'a, Message> = entry.into();
+    if let Some(location) = item.location() {
+        let area = mouse_area(entry)
+            .on_middle_press((does.open_tab)(location.clone()))
+            .on_right_press((does.menu)(location.clone()));
+        let (on_over, location) = (drop.on_over, location.clone());
+        entry = drops::zone(area, drop.dragging, move |over| {
+            on_over(at, over.then(|| location.clone()))
+        });
+    }
+    if let Some((id, label)) = &item.eject {
+        let eject = Some((does.eject)(id.clone()));
+        let eject = widget::small_icon_button(Icon::Eject, label, palette, eject);
+        entry = row![entry, eject].align_y(Alignment::Center).into();
+    }
+    entry
 }
 
 #[cfg(test)]
