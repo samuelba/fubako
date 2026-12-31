@@ -6,6 +6,7 @@
 
 mod copy;
 mod delete;
+mod drain;
 mod leave;
 pub mod names;
 mod root;
@@ -87,6 +88,9 @@ pub struct Done {
     pub lasting: bool,
     /// How many files were left as they were.
     pub skipped: usize,
+    /// Why a drive did not write everything, which ended the operation. Any of the copies on it
+    /// may be broken.
+    pub lost: Option<Error>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -181,6 +185,7 @@ struct Stop;
 pub fn run(request: Request, dialog: &mut dyn Dialog, cancellable: &gio::Cancellable) -> Done {
     let mut work = Work::new(dialog, cancellable);
     let cancelled = work.carry_out(request).is_err();
+    let lost = work.finish();
     let change = if !work.trashed.is_empty() {
         Some(Change::Trashed(work.trashed))
     } else if !work.moved.is_empty() {
@@ -193,9 +198,10 @@ pub fn run(request: Request, dialog: &mut dyn Dialog, cancellable: &gio::Cancell
     Done {
         change,
         select: work.select,
-        cancelled,
+        cancelled: cancelled || lost.is_some(),
         lasting: work.lasting,
         skipped: work.skipped,
+        lost,
     }
 }
 
@@ -218,6 +224,7 @@ struct Work<'a> {
     select: Vec<Location>,
     /// What was copied so far, while that is part of a move.
     copied: Option<Vec<leave::Copied>>,
+    drains: drain::Drains,
     /// How many folders deep the work is.
     depth: usize,
     lasting: bool,
@@ -238,6 +245,7 @@ impl<'a> Work<'a> {
             trashed: Vec::new(),
             select: Vec::new(),
             copied: None,
+            drains: drain::Drains::new(),
             depth: 0,
             lasting: false,
             skipped: 0,
@@ -267,6 +275,20 @@ impl<'a> Work<'a> {
             Request::Revert(Change::Moved(pairs)) => self.move_back(&pairs),
             Request::Revert(Change::Trashed(items)) => self.take_out(items),
         }
+    }
+
+    /// Waits for the drives that were copied to, as they may be pulled out next. Tells why one of
+    /// them did not write everything.
+    fn finish(&mut self) -> Option<Error> {
+        let mut lost = None;
+        for mut drain in std::mem::take(&mut self.drains).into_values().flatten() {
+            match drain.finish() {
+                Ok(()) if self.check().is_err() => {}
+                Ok(()) => self.dialog.progress(&self.progress),
+                Err(error) => lost = Some(error),
+            }
+        }
+        lost
     }
 
     fn check(&self) -> Result<(), Stop> {

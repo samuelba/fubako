@@ -12,7 +12,7 @@ use gio::prelude::*;
 use rustix::fs::{CWD, RenameFlags, renameat_with};
 use rustix::io::Errno;
 
-use super::{Choice, Conflict, Stop, Work, is_tree, names, root};
+use super::{Choice, Conflict, Stop, Work, drain, is_tree, names, root};
 use crate::{Entry, Error, Location, list, pins};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -264,6 +264,12 @@ impl Work<'_> {
         if !whole {
             return Ok(Placed::Not);
         }
+        // The source is only removed once the drive has it all.
+        if let Some(disk) = self.find_drain(target)
+            && let Some(Some(drain)) = self.drains.get_mut(&disk)
+        {
+            drain.finish().map_err(|_| Stop)?;
+        }
         if record && !replace {
             self.moved.push((source.clone(), target.clone()));
         }
@@ -375,13 +381,31 @@ impl Work<'_> {
             flags |= gio::FileCopyFlags::OVERWRITE;
         }
         let before = self.progress.bytes;
+        let disk = self.find_drain(target);
+        let mut lost = false;
+        let cancellable = self.cancellable;
         let copied = {
             let (progress, dialog) = (&mut self.progress, &mut *self.dialog);
-            let mut tell = |done: i64, _: i64| {
-                progress.bytes = before + u64::try_from(done).unwrap_or(0);
+            let mut drain = disk.and_then(|disk| self.drains.get_mut(&disk)?.as_mut());
+            let mut tell = |done: i64, all: i64| {
+                let bytes = before + u64::try_from(done).unwrap_or(0);
+                let more = bytes.saturating_sub(progress.bytes);
+                progress.bytes = bytes;
+                if let Some(drain) = &mut drain {
+                    // A large file is on the drive before it gets its name.
+                    let last = done == all && bytes - before >= drain::LEAST;
+                    match drain.add(more, last) {
+                        Ok(true) => {}
+                        Ok(false) => return,
+                        Err(_) => {
+                            lost = true;
+                            cancellable.cancel();
+                            return;
+                        }
+                    }
+                }
                 dialog.progress(progress);
             };
-            let cancellable = self.cancellable;
             if is_brought(source, target) {
                 let old = replace.then_some(target);
                 root::bring(entry, place, old, cancellable, &mut tell)
@@ -391,6 +415,7 @@ impl Work<'_> {
                     .map_err(Error::from)
             }
         };
+        let copied = if lost { Err(Error::Cancelled) } else { copied };
         let finished = copied.and_then(|()| match &part {
             Some(part) if rename(part, target, replace, self.cancellable)? => Ok(()),
             Some(_) => Err(Error::Other("The copy cannot get its name".to_owned())),

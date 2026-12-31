@@ -240,6 +240,12 @@ impl App {
             };
             tasks.push(self.toast_with(words.to_owned(), Some((action, command))));
         }
+        if let Some(error) = &done.lost {
+            // It stays until something else is told, as nobody may be looking now.
+            let _ = self.toast(format!(
+                "The drive failed, and copies on it may be broken: {error}"
+            ));
+        }
         if let Some(change) = &done.change {
             for tab in &mut self.tabs {
                 tab.follow(change);

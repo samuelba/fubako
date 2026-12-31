@@ -211,6 +211,29 @@ async fn cut_files_fade_until_they_are_pasted() {
 }
 
 #[tokio::test]
+async fn a_drive_that_fails_is_told_and_keeps_the_cut_files() {
+    let (mut app, folder) = app(&["a", "to/"]);
+    select(&mut app, &["a"]);
+    let _ = app.command(Command::Cut);
+    let into = Location::local(folder.path().join("to"));
+    let _ = app.pasted(into, app.copied.clone());
+    let id = app.jobs[0].id;
+    let _ = app.update(Message::CancelJob(id));
+    let done = Done {
+        cancelled: true,
+        lost: Some(Error::Other("gone".to_owned())),
+        ..Done::default()
+    };
+    let _ = app.update(Message::Job(id, jobs::Event::Done(done)));
+    let said = &app.toast.as_ref().unwrap().text;
+    assert_eq!(
+        said,
+        "The drive failed, and copies on it may be broken: gone"
+    );
+    assert!(app.copied.is_some());
+}
+
+#[tokio::test]
 async fn a_new_folder_is_named_at_once() {
     let (mut app, folder) = app(&["New folder/"]);
     let parent = Location::local(folder.path());
