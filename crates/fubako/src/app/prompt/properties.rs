@@ -480,7 +480,10 @@ mod tests {
         let details = |number| Details {
             mode: Some(0o600),
             may_change: true,
-            identity: Some((1, number)),
+            identity: Some(details::Known {
+                number,
+                ..details::Known::default()
+            }),
             ..Details::default()
         };
         let _ = properties.update(Event::Details(Ok(details(7))));

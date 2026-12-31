@@ -6,7 +6,7 @@ use std::os::fd::AsRawFd as _;
 use std::os::unix::fs::PermissionsExt as _;
 
 use gio::prelude::*;
-use rustix::fs::{Mode, OFlags};
+use rustix::fs::{AtFlags, Mode, OFlags, StatxFlags};
 
 use crate::{Error, Location, Result, list};
 
@@ -25,9 +25,22 @@ pub struct Details {
     pub identity: Identity,
 }
 
-/// Tells a file from another that takes its place: its disk and its number there. Servers may
-/// know neither.
-pub type Identity = Option<(u32, u64)>;
+/// Tells a file from another that takes its place. Servers may not know it.
+pub type Identity = Option<Known>;
+
+/// The number of a file on its disk goes to the next new one once it is deleted, so that alone
+/// does not tell them apart.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Known {
+    pub disk: u32,
+    pub number: u64,
+    /// The bits of the mode that tell a file from a folder or a link.
+    pub kind: u32,
+    /// Seconds since 1970, where the disk keeps it.
+    pub created: Option<i64>,
+}
+
+const KIND: u32 = 0o170_000;
 
 const ATTRIBUTES: &str = "owner::user,owner::group,unix::mode,unix::uid,unix::device,unix::inode,\
                           time::created,time::access";
@@ -45,21 +58,28 @@ pub fn details(file: &Location) -> Result<Details> {
             .then(|| info.attribute_uint64(name));
         seconds.and_then(|seconds| i64::try_from(seconds).ok())
     };
+    let whole_mode = info.attribute_uint32("unix::mode");
     let mode = info
         .has_attribute("unix::mode")
-        .then(|| info.attribute_uint32("unix::mode") & 0o7777);
+        .then_some(whole_mode & 0o7777);
+    let created = time("time::created").filter(|seconds| *seconds > 0);
     let uid = info.attribute_uint32("unix::uid");
     let number = info
         .has_attribute("unix::inode")
         .then(|| info.attribute_uint64("unix::inode"));
-    let identity = number.map(|number| (info.attribute_uint32("unix::device"), number));
+    let identity = number.map(|number| Known {
+        disk: info.attribute_uint32("unix::device"),
+        number,
+        kind: whole_mode & KIND,
+        created,
+    });
     let user = rustix::process::geteuid();
     let owned = file.is_local() && (user.is_root() || user.as_raw() == uid);
     Ok(Details {
         owner: text("owner::user"),
         group: text("owner::group"),
         mode,
-        created: time("time::created").filter(|seconds| *seconds > 0),
+        created,
         accessed: time("time::access").filter(|seconds| *seconds > 0),
         may_change: mode.is_some() && (owned || file.scheme() == "admin"),
         identity,
@@ -74,15 +94,24 @@ pub fn change_mode(file: &Location, identity: Identity, mode: u32, mask: u32) ->
         // From here on it is this file, whatever comes to its place.
         let flags = OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC;
         let opened = rustix::fs::open(path, flags, Mode::empty()).map_err(io)?;
-        let status = rustix::fs::fstat(&opened).map_err(io)?;
-        // GIO tells only this much of the disk.
-        #[allow(clippy::cast_possible_truncation)]
-        let found = (status.st_dev as u32, status.st_ino);
+        let wanted = StatxFlags::BASIC_STATS | StatxFlags::BTIME;
+        let status = rustix::fs::statx(&opened, "", AtFlags::EMPTY_PATH, wanted).map_err(io)?;
+        let has_created = status.stx_mask & StatxFlags::BTIME.bits() != 0;
+        let status_mode = u32::from(status.stx_mode);
+        let disk = rustix::fs::makedev(status.stx_dev_major, status.stx_dev_minor);
+        let found = Known {
+            // GIO tells only this much of it.
+            #[allow(clippy::cast_possible_truncation)]
+            disk: disk as u32,
+            number: status.stx_ino,
+            kind: status_mode & KIND,
+            created: Some(status.stx_btime.tv_sec).filter(|it| has_created && *it > 0),
+        };
         if identity != Some(found) {
             return Err(replaced());
         }
         let through = format!("/proc/self/fd/{}", opened.as_raw_fd());
-        let mode = Permissions::from_mode(changed(status.st_mode));
+        let mode = Permissions::from_mode(changed(status_mode));
         return Ok(std::fs::set_permissions(through, mode)?);
     }
     let now = details(file)?;
@@ -248,6 +277,13 @@ mod tests {
         let file = Location::local(&path);
         let identity = details(&file).unwrap().identity;
         assert!(identity.is_some());
+        let later = identity.map(|known| Known {
+            created: known.created.map(|created| created - 1),
+            ..known
+        });
+        if later != identity {
+            assert_eq!(change_mode(&file, later, 0o777, 0o777), Err(replaced()));
+        }
         fs::remove_file(&path).unwrap();
         symlink(&other, &path).unwrap();
         assert_eq!(change_mode(&file, identity, 0o777, 0o777), Err(replaced()));

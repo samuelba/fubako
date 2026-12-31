@@ -920,7 +920,7 @@ fn root_keeps_what_is_its_own() {
     let identity = details::details(&tool).unwrap().identity;
     details::change_mode(&tool, identity, 0, 0o007).unwrap();
     assert_eq!(state(&here.join("tool")), (0, 0o770));
-    let other = details::change_mode(&tool, Some((1, 1)), 0o777, 0o777);
+    let other = details::change_mode(&tool, Some(details::Known::default()), 0o777, 0o777);
     assert_eq!(other, Err(details::replaced()));
 
     smoothly(Request::Delete(vec![root.join("tree")]));
