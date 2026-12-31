@@ -65,7 +65,7 @@ impl Dragging {
     /// Where a drop would go, if it can go there.
     fn target(&self) -> Option<&Location> {
         let (_, target) = self.over.as_ref()?;
-        if matches!(target.scheme(), "recent" | "network" | "computer") {
+        if target.is_listing() {
             return None;
         }
         let there = |file: &Location| {

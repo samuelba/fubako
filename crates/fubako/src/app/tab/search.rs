@@ -245,7 +245,7 @@ impl Tab {
 
     /// Follows the files found to where an operation moved them.
     pub fn follow(&mut self, change: &Change) {
-        if self.folder.results
+        if self.folder.gathers()
             && let Change::Moved(pairs) = change
         {
             self.folder.relocate(pairs);

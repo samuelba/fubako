@@ -67,14 +67,17 @@ impl Column {
     }
 }
 
-/// The way from `here` to the folder that `file` is in; nothing if that is `here`.
+/// The way from `here` to the folder that `file` is in; nothing if that is `here`, and all of it
+/// if that is elsewhere.
 fn within(file: &Location, here: &Location) -> String {
     let Some(folder) = file.parent() else {
         return String::new();
     };
     let (folder, here) = (folder.display(), here.display());
-    let below = folder.strip_prefix(&here).unwrap_or(&folder);
-    below.trim_start_matches('/').to_owned()
+    match folder.strip_prefix(&here) {
+        Some(below) => below.trim_start_matches('/').to_owned(),
+        None => folder,
+    }
 }
 
 /// The columns for the files of `folder` that fit into `width`.
@@ -82,7 +85,7 @@ pub fn of(folder: &Folder, width: f32) -> Vec<(Column, f32)> {
     let place = if folder.location.is_trash() {
         Some(Column::From)
     } else {
-        folder.results.then_some(Column::Within)
+        folder.gathers().then_some(Column::Within)
     };
     fitting(width, place)
 }
@@ -147,6 +150,8 @@ mod tests {
         assert_eq!(within(&at("/a/b/c/x"), &at("/a")), "b/c");
         assert_eq!(within(&at("/a/x"), &at("/a")), "");
         assert_eq!(within(&at("/b/x"), &at("/")), "b");
+        let favorites = Location::from_uri("favorites:///").unwrap();
+        assert_eq!(within(&at("/a/b/x"), &favorites), "/a/b");
         let remote = |uri| Location::from_uri(uri).unwrap();
         let found = remote("smb://nas/files/my%20own/x");
         assert_eq!(within(&found, &remote("smb://nas/files")), "my own");

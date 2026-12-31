@@ -48,7 +48,9 @@ pub struct Facts<'a> {
     pub show_hidden: bool,
     /// Whether what was clicked is bookmarked.
     pub bookmarked: bool,
-    /// The files were found below the folder.
+    /// Whether all files selected are favorites.
+    pub favorite: bool,
+    /// The files are in many folders.
     pub results: bool,
     /// Whether files can go to the other pane, if there is one.
     pub across: Option<bool>,
@@ -241,6 +243,7 @@ pub fn for_files(files: &[&File], facts: &Facts<'_>) -> Vec<Item> {
         .with([facts.synced.map(|synced| syncing(synced, facts.sync_page))])
         .with([
             has(can_pin(facts.here) && !listed, pin(files)),
+            has(facts.here.scheme() != "admin", favorite(facts)),
             folder.and_then(|folder| bookmark(facts, folder.destination())),
         ])
         .with([
@@ -260,6 +263,15 @@ fn pin(files: &[&File]) -> Entry {
         (Icon::Pin, "Pin to Top")
     };
     command(icon, label, Command::Pin)
+}
+
+fn favorite(facts: &Facts<'_>) -> Entry {
+    let (icon, label) = if facts.favorite {
+        (Icon::Unstar, "Remove from Favorites")
+    } else {
+        (Icon::Star, "Add to Favorites")
+    };
+    command(icon, label, Command::Favorite)
 }
 
 /// The ways to open `files`, which may be `listed` from other folders.
@@ -309,11 +321,6 @@ fn in_trash(files: &[&File]) -> Vec<Item> {
         .0
 }
 
-/// It only shows what is elsewhere.
-fn is_listing(folder: &Location) -> bool {
-    matches!(folder.scheme(), "recent" | "network" | "computer")
-}
-
 /// Whether files in `folder` can come before the others.
 pub fn can_pin(folder: &Location) -> bool {
     is_real(folder) && folder.scheme() != "admin"
@@ -321,13 +328,13 @@ pub fn can_pin(folder: &Location) -> bool {
 
 /// A folder that holds the files it shows.
 fn is_real(folder: &Location) -> bool {
-    !folder.is_trash() && !is_listing(folder)
+    !folder.is_trash() && !folder.is_listing()
 }
 
 /// The menu of the folder itself, beside its files.
 pub fn for_folder(facts: &Facts<'_>, is_empty: bool) -> Vec<Item> {
     let trash = facts.here.is_trash();
-    let listing = is_listing(facts.here);
+    let listing = facts.here.is_listing();
     let real = is_real(facts.here);
     // What is made or put here would not be seen among files found.
     let takes = real && !facts.results;

@@ -135,7 +135,7 @@ impl App {
     pub(super) fn across(&self) -> Option<Location> {
         let other = self.other_tab()?;
         let there = other.location();
-        let holds = !matches!(there.scheme(), "trash" | "recent" | "network" | "computer");
+        let holds = !there.is_trash() && !there.is_listing();
         (holds && !other.folder.results && there != self.tab().location()).then(|| there.clone())
     }
 

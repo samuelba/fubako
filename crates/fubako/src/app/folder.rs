@@ -97,6 +97,11 @@ impl Folder {
         }
     }
 
+    /// Whether the files are in many folders.
+    pub fn gathers(&self) -> bool {
+        self.results || self.location.is_favorites()
+    }
+
     /// The same folder, to take in files found in it and below.
     #[must_use]
     pub fn for_results(&self) -> Self {
@@ -151,7 +156,7 @@ impl Folder {
         // One after another, as a file may have taken the place another left.
         for (from, to) in pairs {
             if let Some(index) = places.remove(from)
-                && to.is_within(&self.location)
+                && (to.is_within(&self.location) || self.location.is_favorites())
             {
                 self.entries[index].location = to.clone();
                 places.insert(to.clone(), index);
@@ -248,7 +253,11 @@ impl Folder {
             let (a, b) = (&self.entries[*a], &self.entries[*b]);
             // Among files found in many folders there is no top.
             let pins = b.pinned.cmp(&a.pinned);
-            let pins = if self.results { Ordering::Equal } else { pins };
+            let pins = if self.gathers() {
+                Ordering::Equal
+            } else {
+                pins
+            };
             pins.then_with(|| sort.compare(a, b))
         });
         self.shown = shown;

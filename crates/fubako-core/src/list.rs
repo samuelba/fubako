@@ -14,7 +14,7 @@ use rustix::fs::{Access, OFlags, access};
 
 use crate::entry::{Link, Trashed};
 use crate::fold::fold;
-use crate::{Entry, Error, Guard, Kind, Location, Result, pins};
+use crate::{Entry, Error, Guard, Kind, Location, Result, favorites, pins};
 
 const FOLDER_TYPE: &str = "inode/directory";
 const ATTRIBUTES: &str = "standard::*,time::modified,time::modified-usec,unix::mode,\
@@ -28,6 +28,7 @@ const CAN_WRITE: &str = "access::can-write";
 pub fn list(folder: &Location, cancellable: &gio::Cancellable) -> Result<Vec<Entry>> {
     match folder {
         Location::Local(path) => list_local(path, cancellable),
+        Location::Remote(_) if folder.is_favorites() => favorites::list(cancellable),
         Location::Remote(_) => list_remote(folder, cancellable),
     }
 }
@@ -51,6 +52,17 @@ pub fn entry(location: &Location, cancellable: &gio::Cancellable) -> Result<Entr
                 pinned: pins::is_pinned(path),
                 ..entry
             })
+        }
+        Location::Remote(_) if location.is_favorites() => {
+            let name = OsString::from(location.label());
+            let types = &mut Types::default();
+            Ok(unknown_entry(
+                location.clone(),
+                &name,
+                true,
+                &HashSet::new(),
+                types,
+            ))
         }
         Location::Remote(uri) => {
             let info = location
@@ -220,6 +232,22 @@ fn unknown_entry(
         trashed: None,
         name,
         location,
+    }
+}
+
+/// A file of this MIME type that cannot be looked at, as what it is on is not there.
+pub(crate) fn absent(location: Location, content_type: &str) -> Entry {
+    let name = OsString::from(location.label());
+    let link = Link {
+        target: PathBuf::from(location.display()),
+        broken: true,
+    };
+    let types = &mut Types::default();
+    let folder = content_type == FOLDER_TYPE;
+    Entry {
+        content_type: types.keep(content_type),
+        link: location.is_local().then_some(link),
+        ..unknown_entry(location, &name, folder, &HashSet::new(), types)
     }
 }
 

@@ -57,7 +57,9 @@ impl App {
     pub(super) fn beside(&self) -> Location {
         let folder = &self.tab().folder;
         let first = folder.selection().first().map(|entry| &entry.location);
-        let beside = first.filter(|_| folder.results).and_then(Location::parent);
+        let beside = first
+            .filter(|_| folder.gathers())
+            .and_then(Location::parent);
         beside.unwrap_or_else(|| folder.location.clone())
     }
 

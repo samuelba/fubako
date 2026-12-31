@@ -83,6 +83,7 @@ no answer. When there is one, a notice offers
 | **Views** | Icons or a list, tabs, and two panes with F3 or **Open in Other Pane**. Drag tabs to put them in another order. Each folder keeps the look you gave it. |
 | **Files** | Copying, moving and deleting run in the background, with progress, and ask what to do when a name is taken. Drop files on a folder, a tab, the sidebar or a part of the path. Copying, moving, renaming and the trash can be undone. Select several files and press F2 to rename them all, with a preview of the new names. |
 | **Pins** | **Pin to Top** in the context menu puts files and folders before the others in their folder, with a badge. They are shared with Nemo, and stay with a file that is renamed or moved. |
+| **Favorites** | **Add to Favorites** marks files and folders with a star, and **Favorites** in the sidebar lists all of them, wherever they are. A search in there looks through them. They are shared with Nemo where that is installed, and follow files that Fubako renames or moves. |
 | **Properties** | Alt+Enter shows size, dates and permissions, calculates the SHA-256 checksum, and sets the program that opens files of this kind. |
 | **Preview** | Space shows the selected file: pictures, text with colors, Markdown, music tags, what is in an archive, how large a folder is, and the thumbnails of videos, PDFs and documents. |
 | **Archives** | Compress to zip, 7z or tar, with a password for the first two. Extract here or to a folder, also RAR, ISO and others if a program for them is installed. |
@@ -175,7 +176,7 @@ Some parts are tested against the real thing, away from your own files and serve
 |---|---|
 | `scripts/test-smb.sh` | Windows shares, with a Samba server in a container |
 | `scripts/test-syncthing.sh` | Syncthing, with two that know only each other |
-| `scripts/test-pins.sh` | Pinned files, with a GVfs that keeps nothing about yours |
+| `scripts/test-pins.sh` | Pinned files and favorites, with a GVfs and settings of their own |
 | `scripts/test-root.sh` | Changing files as root, in a container |
 | `scripts/test-install.sh` | The installer, with made-up releases |
 | `scripts/gnome-session.sh` | Runs a command in a GNOME session of its own |

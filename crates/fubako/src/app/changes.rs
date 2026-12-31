@@ -88,7 +88,7 @@ impl App {
         let folder = &self.tab().folder;
         let selection = folder.selection().into_iter();
         let files = selection.map(|entry| entry.location.clone()).collect();
-        if folder.results {
+        if folder.gathers() {
             search::outermost(files)
         } else {
             files
@@ -101,6 +101,9 @@ impl App {
         match command {
             Command::Paste | Command::NewFolder if self.tab().folder.results => {
                 return self.toast("End the search first (Esc)".to_owned());
+            }
+            Command::Paste | Command::NewFolder if here.is_listing() => {
+                return self.toast(format!("Files cannot be put into “{}”", here.label()));
             }
             Command::Paste => return self.paste(here),
             Command::Undo => return self.revert(Purpose::Undo),
@@ -236,6 +239,13 @@ impl App {
                 tab.follow(change);
             }
         }
+        let follows = done
+            .change
+            .as_ref()
+            .and_then(|change| self.follow_favorites(change));
+        // They are listed again once the list has followed.
+        let waits = follows.is_some();
+        tasks.extend(follows);
         self.history.record(done.change, done.lasting, job.purpose);
         // Something else may have been copied since.
         let still = match &self.device {
@@ -250,6 +260,7 @@ impl App {
             .tabs
             .iter_mut()
             .filter(|tab| !tab.location().is_local() || tab.folder.results)
+            .filter(|tab| !waits || !tab.location().is_favorites())
         {
             let id = tab.id;
             tasks.push(tab.refresh().map(move |event| Message::Tab(id, event)));

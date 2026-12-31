@@ -14,6 +14,7 @@ pub enum Place {
     Music,
     Pictures,
     Videos,
+    Favorites,
     Recent,
     Trash,
     Computer,
@@ -47,6 +48,7 @@ impl Place {
             Self::Music => special(UserDirectory::Music),
             Self::Pictures => special(UserDirectory::Pictures),
             Self::Videos => special(UserDirectory::Videos),
+            Self::Favorites => Location::from_uri("favorites:///"),
             Self::Recent => Location::from_uri("recent:///"),
             Self::Trash => Location::from_uri("trash:///"),
             Self::Computer => Some(Location::local("/")),
@@ -62,6 +64,7 @@ impl Place {
             Self::Music => "Music",
             Self::Pictures => "Pictures",
             Self::Videos => "Videos",
+            Self::Favorites => "Favorites",
             Self::Recent => "Recent",
             Self::Trash => "Trash",
             Self::Computer => "File System",
@@ -72,7 +75,7 @@ impl Place {
     pub fn of(location: &Location) -> Option<Self> {
         Self::FOLDERS
             .into_iter()
-            .chain([Self::Recent, Self::Trash, Self::Computer])
+            .chain([Self::Favorites, Self::Recent, Self::Trash, Self::Computer])
             .find(|place| place.location().as_ref() == Some(location))
     }
 }
@@ -96,7 +99,7 @@ mod tests {
 
     #[test]
     fn places_are_found_by_where_they_are() {
-        for place in [Place::Home, Place::Trash, Place::Computer] {
+        for place in [Place::Home, Place::Favorites, Place::Trash, Place::Computer] {
             assert_eq!(Place::of(&place.location().unwrap()), Some(place));
             assert!(!place.name().is_empty());
         }

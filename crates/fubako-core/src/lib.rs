@@ -10,6 +10,7 @@ pub mod details;
 pub mod devices;
 pub mod entry;
 pub mod error;
+pub mod favorites;
 pub mod fold;
 pub mod icons;
 pub mod jump;

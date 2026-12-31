@@ -134,6 +134,7 @@ fn a_click_is_for_the_entry_under_the_pointer() {
 
 fn facts<'a>(here: &'a Location, actions: &'a [Action]) -> Facts<'a> {
     Facts {
+        favorite: false,
         here,
         can_paste: true,
         root: Root::Possible,

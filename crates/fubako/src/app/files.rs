@@ -104,6 +104,7 @@ pub struct Files<'a, Message> {
     thumb: Pictures<'a>,
     /// How a file is synced, for a corner of its icon.
     badge: Badges<'a>,
+    favorite: Box<dyn Fn(&Entry) -> bool + 'a>,
     /// The pixels to a unit of the window.
     scale: f32,
     on_event: Box<dyn Fn(Event) -> Message + 'a>,
@@ -128,6 +129,7 @@ impl<'a, Message> Files<'a, Message> {
             icon: Box::new(icon),
             thumb: Box::new(|_| None),
             badge: Box::new(|_| None),
+            favorite: Box::new(|_| false),
             scale: 1.0,
             on_event: Box::new(on_event),
         }
@@ -154,6 +156,14 @@ impl<'a, Message> Files<'a, Message> {
     pub fn marked(self, badge: impl Fn(&Entry) -> Option<(Icon, Color)> + 'a) -> Self {
         Self {
             badge: Box::new(badge),
+            ..self
+        }
+    }
+
+    /// With a star on the files that are a `favorite`.
+    pub fn starred(self, favorite: impl Fn(&Entry) -> bool + 'a) -> Self {
+        Self {
+            favorite: Box::new(favorite),
             ..self
         }
     }
@@ -554,8 +564,10 @@ impl<Message> Files<'_, Message> {
     }
 
     /// What the user made of a file.
-    fn marks(entry: &Entry) -> impl Iterator<Item = Icon> {
-        entry.pinned.then_some(Icon::Pin).into_iter()
+    fn marks(&self, entry: &Entry) -> impl Iterator<Item = (Icon, Color)> {
+        let pin = entry.pinned.then_some((Icon::Pin, self.palette.accent));
+        let star = (self.favorite)(entry).then_some((Icon::Star, self.palette.warning));
+        pin.into_iter().chain(star)
     }
 
     /// Those marks at the end of a `name` in the list, where an icon has no room for them. Tells
@@ -570,12 +582,12 @@ impl<Message> Files<'_, Message> {
         const SIDE: f32 = 14.0;
         const BETWEEN: f32 = 6.0;
         let mut taken = 0.0;
-        for mark in Self::marks(entry) {
+        for (mark, color) in self.marks(entry) {
             let corner = Point::new(
                 name.x + name.width - taken - SIDE,
                 name.center_y() - SIDE / 2.0,
             );
-            let mark = Svg::new(mark.handle()).color(self.palette.accent);
+            let mark = Svg::new(mark.handle()).color(color);
             let place = Rectangle::new(corner, Size::new(SIDE, SIDE));
             renderer.draw_svg(mark, place, view);
             taken += SIDE + BETWEEN;
@@ -589,7 +601,7 @@ impl<Message> Files<'_, Message> {
         let entry = self.folder.entry(position);
         let synced = (self.badge)(entry);
         let grid = self.folder.view.mode == Mode::Grid;
-        let mut marks = Self::marks(entry).filter(|_| grid).peekable();
+        let mut marks = self.marks(entry).filter(|_| grid).peekable();
         if synced.is_none() && entry.guard.is_none() && marks.peek().is_none() {
             return;
         }
@@ -623,8 +635,8 @@ impl<Message> Files<'_, Message> {
             draw(corner, side * 0.22, badge, self.palette.muted);
         }
         let mut corner = Point::new(icon.x - out, icon.y - out);
-        for mark in marks {
-            draw(corner, side / 2.0, mark, self.palette.accent);
+        for (mark, color) in marks {
+            draw(corner, side / 2.0, mark, color);
             corner.x += side * 0.9;
         }
     }

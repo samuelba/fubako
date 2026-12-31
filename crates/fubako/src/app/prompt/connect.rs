@@ -41,7 +41,10 @@ pub fn server(text: &str) -> Result<Location, String> {
     if server.is_empty() || server.ends_with('@') {
         return Err("The name of a server is missing".to_owned());
     }
-    if matches!(&*scheme, "file" | "admin" | "trash" | "recent") {
+    if matches!(
+        &*scheme,
+        "file" | "admin" | "trash" | "recent" | "favorites"
+    ) {
         return Err("That is no address of a server".to_owned());
     }
     if !mount::supports(&scheme) {

@@ -68,6 +68,8 @@ icons! {
     NewFolder => "folder-plus",
     File => "file",
     NewFile => "file-plus",
+    Star => "star",
+    Unstar => "star-off",
     Pin => "pin",
     Unpin => "pin-off",
     Bookmark => "bookmark",

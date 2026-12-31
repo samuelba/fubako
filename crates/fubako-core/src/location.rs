@@ -194,6 +194,19 @@ impl Location {
         self.scheme() == "trash"
     }
 
+    /// The list of [favorites](crate::favorites).
+    pub fn is_favorites(&self) -> bool {
+        self.scheme() == "favorites"
+    }
+
+    /// It only shows what is elsewhere.
+    pub fn is_listing(&self) -> bool {
+        matches!(
+            self.scheme(),
+            "favorites" | "recent" | "network" | "computer"
+        )
+    }
+
     #[must_use]
     pub fn join(&self, name: impl AsRef<std::ffi::OsStr>) -> Self {
         let name = name.as_ref();
@@ -254,6 +267,7 @@ impl Location {
                 match (scheme, host.is_empty()) {
                     ("trash", true) => "Trash".to_owned(),
                     ("recent", true) => "Recent".to_owned(),
+                    ("favorites", true) => "Favorites".to_owned(),
                     ("network", true) => "Network".to_owned(),
                     ("admin", true) => "/ (as root)".to_owned(),
                     (_, true) => scheme.to_owned(),

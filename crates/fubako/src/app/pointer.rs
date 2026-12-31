@@ -60,7 +60,7 @@ impl App {
         let into = match spot {
             files::Spot::File(position) => folder.get(position)?.destination(),
             // Files put there would not be seen among those found.
-            files::Spot::Folder if folder.results => return None,
+            files::Spot::Folder if folder.gathers() => return None,
             files::Spot::Folder => &folder.location,
         };
         Some(into.clone())

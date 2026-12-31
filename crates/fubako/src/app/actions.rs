@@ -4,10 +4,10 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use fubako_core::apps;
-use fubako_core::ops::Request;
+use fubako_core::ops::{Change, Request};
 use fubako_core::places::Place;
 use fubako_core::templates::{self, Template};
-use fubako_core::{Entry, Error, Location, bookmarks, list, mount, pins};
+use fubako_core::{Entry, Error, Location, bookmarks, favorites, list, mount, pins};
 use iced::keyboard::Key;
 use iced::widget::operation;
 use iced::{Point, Task};
@@ -73,6 +73,7 @@ impl App {
             }
             Message::Reveal(file) => return self.reveal(vec![file]),
             Message::PasteInto(folder) => return self.paste(folder),
+            Message::Favorites(done) => return self.favorites_changed(done),
             Message::Pinned(folders, done) => return self.pins_changed(&folders, done),
             Message::NewFile(template) => return self.new_file(template),
             Message::Act(index) => return self.run_action(index),
@@ -214,7 +215,8 @@ impl App {
             view: folder.view,
             show_hidden: self.settings.show_hidden,
             bookmarked: self.is_bookmarked(subject),
-            results: folder.results,
+            favorite: self.all_favorites(),
+            results: folder.gathers(),
             across: self.other.map(|_| self.across().is_some()),
             synced: None,
             sync_page: self.has_sync_page(),
@@ -283,6 +285,7 @@ impl App {
             }
             Command::Compress => return self.ask_archive(&self.beside()),
             Command::Pin => return self.toggle_pins(),
+            Command::Favorite => return self.toggle_favorites(),
             Command::ExtractHere => {
                 let (archives, into) = (self.archives(), None);
                 if !archives.is_empty() {
@@ -383,6 +386,60 @@ impl App {
             .collect();
         if let Err(error) = done {
             tasks.push(self.toast(format!("Not everything could be pinned: {error}")));
+        }
+        Task::batch(tasks)
+    }
+
+    fn all_favorites(&self) -> bool {
+        let selection = self.tab().folder.selection();
+        let is_favorite = |file: &&Entry| self.favorites.contains(file.destination());
+        !selection.is_empty() && selection.iter().all(is_favorite)
+    }
+
+    /// Adds the selected files to the favorites, or takes them out if all of them are there.
+    fn toggle_favorites(&mut self) -> Task<Message> {
+        let here = self.tab().location();
+        let selection = self.tab().folder.selection();
+        if selection.is_empty() || here.is_trash() || here.scheme() == "admin" {
+            return Task::none();
+        }
+        let files: Vec<_> = selection
+            .iter()
+            .map(|file| (file.destination().clone(), file.content_type.clone()))
+            .collect();
+        if self.all_favorites() {
+            let files: Vec<Location> = files.into_iter().map(|(file, _)| file).collect();
+            change_favorites(move || favorites::remove(&files))
+        } else {
+            change_favorites(move || favorites::add(&files))
+        }
+    }
+
+    /// Keeps the favorites that were moved, or are in a folder that was.
+    pub(super) fn follow_favorites(&self, change: &Change) -> Option<Task<Message>> {
+        let Change::Moved(pairs) = change else {
+            return None;
+        };
+        let moved = |file: &Location| pairs.iter().any(|(from, _)| file.is_within(from));
+        self.favorites.iter().any(moved).then(|| {
+            let pairs = pairs.clone();
+            change_favorites(move || favorites::follow(&pairs))
+        })
+    }
+
+    fn favorites_changed(&mut self, done: Result<Vec<Location>, Error>) -> Task<Message> {
+        let mut tasks = Vec::new();
+        match done.map(|now| now.into_iter().collect()) {
+            Ok(now) if self.favorites == now => return Task::none(),
+            Ok(now) => self.favorites = now,
+            Err(error) => {
+                tasks.push(self.toast(format!("The favorites could not be changed: {error}")));
+            }
+        }
+        let lists = self.tabs.iter_mut();
+        for tab in lists.filter(|tab| tab.location().is_favorites()) {
+            let id = tab.id;
+            tasks.push(tab.refresh().map(move |event| Message::Tab(id, event)));
         }
         Task::batch(tasks)
     }
@@ -574,6 +631,18 @@ impl App {
             self.list_places();
         }
     }
+}
+
+/// Has the favorites changed; not in tests, which must not touch the user's.
+fn change_favorites(
+    change: impl FnOnce() -> Result<Vec<Location>, Error> + Send + 'static,
+) -> Task<Message> {
+    if cfg!(test) {
+        return Task::none();
+    }
+    Task::perform(work::run(change), |done| {
+        Message::Favorites(done.unwrap_or(Err(Error::Cancelled)))
+    })
 }
 
 /// `order` with `moved` before another, or last.

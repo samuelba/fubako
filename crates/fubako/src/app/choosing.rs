@@ -248,6 +248,9 @@ fn settle(wanted: Wanted) -> Result<Settled, String> {
     };
     let writable = |folder: Option<Location>| match folder {
         Some(folder) if folder.is_trash() => Err("Files cannot be saved in the trash".to_owned()),
+        Some(folder) if folder.is_listing() => {
+            Err(format!("Files cannot be saved in “{}”", folder.label()))
+        }
         _ => Ok(()),
     };
     match wanted {

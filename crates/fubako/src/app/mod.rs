@@ -57,7 +57,7 @@ use fubako_core::ops::{Choice, Remedy};
 use fubako_core::places::{self, Place};
 use fubako_core::templates::Template;
 use fubako_core::watch::Watch;
-use fubako_core::{Entry, Error, Location};
+use fubako_core::{Entry, Error, Location, favorites};
 use fubako_ui::art::Art;
 use fubako_ui::{Palette, Scheme};
 use futures::StreamExt as _;
@@ -230,6 +230,8 @@ pub enum Message {
     /// The views did not change since the change with this number.
     SaveViews(u64),
     Bookmarks(Vec<Bookmark>),
+    /// All there are, or why they could not be changed.
+    Favorites(Result<Vec<Location>, Error>),
     /// Whether nothing is in the trash.
     TrashEmpty(bool),
     SystemScheme(Scheme),
@@ -369,6 +371,7 @@ pub struct App {
     letters: u64,
     view_changes: u64,
     bookmarks: Vec<Bookmark>,
+    favorites: HashSet<Location>,
     sections: Vec<sidebar::Section>,
     devices: Vec<Drive>,
     trash_empty: bool,
@@ -438,7 +441,7 @@ fn special_folders() -> HashMap<Location, Art> {
         Place::Music => Some(Art::MusicFolder),
         Place::Pictures => Some(Art::PicturesFolder),
         Place::Videos => Some(Art::VideosFolder),
-        Place::Recent | Place::Trash | Place::Computer => None,
+        Place::Favorites | Place::Recent | Place::Trash | Place::Computer => None,
     };
     Place::FOLDERS
         .into_iter()
@@ -480,6 +483,7 @@ impl App {
             letters: 0,
             view_changes: 0,
             bookmarks: Vec::new(),
+            favorites: HashSet::new(),
             sections: sidebar::sections(&[], &[], false),
             devices: Vec::new(),
             trash_empty: false,
@@ -590,6 +594,7 @@ impl App {
             sync,
             Subscription::run(appearance::changes).map(Message::SystemScheme),
             Subscription::run(bookmark_changes).map(Message::Bookmarks),
+            Subscription::run(favorite_changes).map(|all| Message::Favorites(Ok(all))),
             Subscription::run(device_changes).map(Message::Devices),
             Subscription::run(trash_changes).map(Message::TrashEmpty),
             iced::time::every(release::OFTEN).map(|_| Message::Release(release::Step::Due)),
@@ -917,6 +922,7 @@ impl App {
             | Command::Duplicate
             | Command::Compress
             | Command::Pin
+            | Command::Favorite
             | Command::ExtractHere
             | Command::ExtractTo
             | Command::Terminal
@@ -981,6 +987,14 @@ fn trash_changes() -> impl futures::Stream<Item = bool> {
         })
         .map(|empty| empty.flatten().unwrap_or(false))
         .boxed()
+}
+
+/// The favorites now and after every change; none in tests, which must not touch the user's.
+fn favorite_changes() -> impl futures::Stream<Item = Vec<Location>> {
+    if cfg!(test) {
+        return futures::stream::empty().boxed();
+    }
+    favorites::watch()
 }
 
 /// The devices now and after every change; none in tests, which must not depend on them.

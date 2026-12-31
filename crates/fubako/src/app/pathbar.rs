@@ -264,6 +264,7 @@ pub fn crumbs(
             } else {
                 match Place::of(&location) {
                     Some(Place::Trash) => Some((sidebar::trash_icon(trash_empty), "Trash")),
+                    Some(Place::Favorites) => Some((Icon::Star, "Favorites")),
                     Some(Place::Recent) => Some((Icon::Recent, "Recent")),
                     Some(Place::Computer) => Some((Icon::Computer, "")),
                     _ if index == 0 && location.scheme() == "admin" => Some((Icon::Shield, "Root")),

@@ -125,6 +125,60 @@ async fn a_folder_is_listed_again_once_files_in_it_are_pinned() {
 }
 
 #[tokio::test]
+async fn the_favorites_are_a_list_of_files_from_anywhere() {
+    let mut app = app();
+    let here = app.tab().location().clone();
+    let (notes, far) = (here.join("notes.md"), Location::local("/far/away/plan.txt"));
+    let offers = |app: &App, label: &str| format!("{:?}", app.menu).contains(label);
+    right_click(&mut app, Some("notes.md"));
+    assert!(offers(&app, "Add to Favorites"));
+    let _ = app.update(Message::Favorites(Ok(vec![notes.clone(), far.clone()])));
+    right_click(&mut app, Some("notes.md"));
+    assert!(offers(&app, "Remove from Favorites"));
+    select(&mut app, &["notes.md", "main.rs"]);
+    right_click(&mut app, Some("main.rs"));
+    assert!(offers(&app, "Add to Favorites"), "not all of them are");
+
+    let _ = app.update(Message::Go(Place::Favorites.location().unwrap()));
+    assert_eq!(app.title(), "Favorites");
+    app.tab_mut().fill(vec![
+        entry(&here, "notes.md"),
+        entry(&Location::local("/far/away"), "plan.txt"),
+    ]);
+    app.tab_mut().listed_now();
+    right_click(&mut app, Some("plan.txt"));
+    assert!(offers(&app, "Show in Its Folder") && offers(&app, "Rename"));
+    assert!(!offers(&app, "Pin to Top"), "it is at the top of nothing");
+    assert_eq!(app.beside(), Location::local("/far/away"));
+    assert_eq!(app.selected_files(), [far]);
+    named(&mut app, Named::Escape);
+    let _ = app.command(Command::Paste);
+    assert!(app.toast.take().is_some() && app.jobs.is_empty());
+
+    let _ = app.update(Message::Favorites(Ok(vec![notes.clone()])));
+    assert!(app.tab().is_loading(), "the list changed");
+    app.tab_mut().listed_now();
+    let _ = app.update(Message::Favorites(Ok(vec![notes])));
+    assert!(!app.tab().is_loading());
+    let _ = app.update(Message::Favorites(Err(Error::Denied)));
+    assert!(app.toast.is_some());
+}
+
+#[tokio::test]
+async fn only_favorites_that_moved_are_followed() {
+    let mut app = app();
+    let at = |path: &str| Location::local(path);
+    let _ = app.update(Message::Favorites(Ok(vec![at("/a/b/c")])));
+    let moved = |from: &str| Change::Moved(vec![(at(from), at("/x"))]);
+    assert!(app.follow_favorites(&moved("/a/b")).is_some());
+    assert!(app.follow_favorites(&moved("/a/bc")).is_none());
+    assert!(
+        app.follow_favorites(&Change::Made(vec![at("/a/b")]))
+            .is_none()
+    );
+}
+
+#[tokio::test]
 async fn compressing_asks_for_a_name_first() {
     let mut app = app();
     select(&mut app, &["notes.md"]);

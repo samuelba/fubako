@@ -333,6 +333,7 @@ impl App {
             let status = self.sync_status(entry)?;
             Some(super::sync::look(status, self.palette))
         })
+        .starred(|entry| self.favorites.contains(entry.destination()))
         .focused(in_use && self.path.is_none())
         .dimmed(!in_use);
         let files = match &self.drag {
@@ -463,6 +464,12 @@ impl App {
                 let hidden = (!folder.show_hidden).then_some(hidden);
                 let more = search::closed(outcome.closed).or(hidden);
                 (Icon::Search, palette.muted, title, more)
+            }
+            State::Ready if folder.location.is_favorites() && folder.held_back() == 0 => {
+                let more =
+                    "“Add to Favorites” in the context menu of a file or folder puts it here";
+                let title = "No favorites yet".to_owned();
+                (Icon::Star, palette.muted, title, Some(more.to_owned()))
             }
             State::Ready => {
                 let nothing = self.choosing.as_ref().filter(|_| folder.held_back() > 0);

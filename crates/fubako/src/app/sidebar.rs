@@ -73,6 +73,7 @@ pub fn icon(place: Place) -> Icon {
         Place::Music => Icon::Music,
         Place::Pictures => Icon::Pictures,
         Place::Videos => Icon::Videos,
+        Place::Favorites => Icon::Star,
         Place::Recent => Icon::Recent,
         Place::Trash => Icon::Trash,
         Place::Computer => Icon::Computer,
@@ -132,7 +133,7 @@ pub fn sections(bookmarks: &[Bookmark], devices: &[Device], trash_empty: bool) -
         title: "Places",
         items: Place::FOLDERS
             .into_iter()
-            .chain([Place::Recent, Place::Trash])
+            .chain([Place::Favorites, Place::Recent, Place::Trash])
             .filter_map(place)
             .collect(),
     }];

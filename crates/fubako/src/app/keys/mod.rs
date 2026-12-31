@@ -53,6 +53,8 @@ pub enum Command {
     MakeLink,
     /// Puts the selected files before the others of their folder, or back among them.
     Pin,
+    /// Adds the selected files to the favorites, or takes them out.
+    Favorite,
     Trash,
     /// Removes for good.
     Delete,
