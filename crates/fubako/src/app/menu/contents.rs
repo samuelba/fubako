@@ -6,19 +6,20 @@ use fubako_archive::Format;
 use fubako_core::devices::Device;
 use fubako_core::entry::plain;
 use fubako_core::places::Place;
-use fubako_core::sort::{Sort, SortBy};
+use fubako_core::sort::SortBy;
 use fubako_core::templates::Template;
 use fubako_core::{Entry as File, Location};
 use fubako_sync::Status;
 use fubako_ui::icon::Icon;
 
+use super::super::columns::Column;
 use super::super::keys::Command;
 use super::super::programs::Program;
 use super::super::sync::{Event as Sync, Synced};
 use super::super::{Message, sidebar};
 use super::{Does, Entry, Item};
 use crate::storage::settings::{Action, For};
-use crate::storage::views::{Mode, View};
+use crate::storage::views::{Columns, Mode, View};
 
 pub const OPEN_WITH: &str = "Open With";
 pub const NEW_FILE: &str = "New File";
@@ -372,11 +373,7 @@ pub fn for_folder(facts: &Facts<'_>, is_empty: bool) -> Vec<Item> {
         ])
         .with([
             Some(entry(Icon::Grid, "View", Does::Open(views(facts)))),
-            Some(entry(
-                Icon::Sort,
-                "Sort by",
-                Does::Open(orders(facts.view.sort)),
-            )),
+            Some(entry(Icon::Sort, "Sort by", Does::Open(orders(facts.view)))),
         ])
         .with(actions(facts, |action| {
             real && action.shown_for == For::Background
@@ -475,8 +472,10 @@ fn views(facts: &Facts<'_>) -> Vec<Item> {
         .0
 }
 
-fn orders(sort: Sort) -> Vec<Item> {
-    let by = |label, by| {
+/// The ways to sort: by what the list usually shows, and what it shows here.
+fn orders(View { sort, columns, .. }: View) -> Vec<Item> {
+    let by = |by| {
+        let label = Column::by(by).title();
         let chosen = sort.by == by;
         let entry = sends(Icon::Done, label, Message::SortBy(by)).checked(chosen);
         // Choosing it again turns it round.
@@ -486,13 +485,40 @@ fn orders(sort: Sort) -> Vec<Item> {
         };
         Some(Entry { keys, ..entry })
     };
+    let offered = |by: &SortBy| Columns::default().has(*by) || columns.has(*by) || sort.by == *by;
+    let others = Columns::ALL.into_iter().filter(offered);
     Groups::default()
-        .with([
-            by("Name", SortBy::Name),
-            by("Size", SortBy::Size),
-            by("Type", SortBy::Type),
-            by("Modified", SortBy::Modified),
-        ])
+        .with(std::iter::once(SortBy::Name).chain(others).map(by))
+        .0
+}
+
+/// The menu of the list's header, to choose from its columns. There is room for those `shown`.
+pub fn for_header(chosen: Columns, shown: &[Column]) -> Vec<Item> {
+    let name = entry(Icon::Done, Column::Name.title(), Does::Nothing);
+    let columns = Columns::ALL.map(|by| {
+        let (column, on) = (Column::by(by), chosen.has(by));
+        let entry = sends(
+            Icon::Done,
+            column.title(),
+            Message::ShowColumns(chosen.toggled(by)),
+        )
+        .checked(on);
+        let keys = if on && !shown.contains(&column) {
+            "no room".to_owned()
+        } else {
+            String::new()
+        };
+        Entry { keys, ..entry }
+    });
+    let usual = sends(
+        Icon::Undo,
+        "Use Default",
+        Message::ShowColumns(Columns::default()),
+    )
+    .bare();
+    Groups::default()
+        .with(std::iter::once(name).chain(columns).map(Some))
+        .with([Some(usual.when(chosen != Columns::default()))])
         .0
 }
 

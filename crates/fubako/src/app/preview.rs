@@ -1,7 +1,7 @@
 //! Draws the window with made-up folders, without a display. With `FUBAKO_PREVIEW=<folder>` the
 //! pictures are written there to look at.
 
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use fubako_core::bookmarks::Bookmark;
 use fubako_core::content::audio::Audio;
@@ -30,7 +30,7 @@ use super::tab::{self, Found};
 use super::thumbs::Thumb;
 use super::{App, Message, menu, pathbar, sidebar};
 use crate::chooser::{Ask, Extra, Filter, What};
-use crate::storage::views::Mode;
+use crate::storage::views::{Columns, Mode};
 
 pub const WINDOW: Size = Size::new(1180.0, 760.0);
 
@@ -39,6 +39,10 @@ fn typed(folder: &Location, name: &str, content_type: &str, size: u64) -> Entry 
         content_type: content_type.into(),
         size: Some(size),
         modified: Some(1_796_000_000 - i64::try_from(size % 9_000_000).unwrap()),
+        created: Some(1_790_000_000 - i64::try_from(size % 9_000_000).unwrap()),
+        owner: Some("ada".into()),
+        group: Some("users".into()),
+        mode: Some(0o644),
         ..entry(folder, name)
     }
 }
@@ -220,12 +224,17 @@ fn render_at(app: &App, name: &str, size: Size) {
     render_after(app, name, size, &[]);
 }
 
+/// To be held by a test while it has a window: Vulkan's loader crashes when two threads load the
+/// drivers at once.
+pub fn alone() -> MutexGuard<'static, ()> {
+    static DRAWING: Mutex<()> = Mutex::new(());
+    DRAWING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// Draws the window after the button went down at the first point, and the pointer to the others.
 fn render_after(app: &App, name: &str, size: Size, points: &[Point]) {
     use iced::mouse::{Button, Event as Mouse};
-    // Vulkan's loader crashes when two threads load the drivers at once.
-    static DRAWING: Mutex<()> = Mutex::new(());
-    let _alone = DRAWING.lock().unwrap_or_else(PoisonError::into_inner);
+    let _alone = alone();
     let settings = iced::Settings::default();
     let mut simulator = iced_test::Simulator::with_size(settings, size, app.view());
     for (index, position) in points.iter().copied().enumerate() {
@@ -271,6 +280,29 @@ async fn the_list_draws_in_both_schemes() {
         app.tab_mut().folder.pick(5, Pick::Only);
         app.tab_mut().folder.pick(7, Pick::Range);
         render(&app, name);
+    }
+}
+
+#[tokio::test]
+async fn the_columns_of_the_list_and_their_menu_draw() {
+    use fubako_core::sort::SortBy;
+    for (palette, scheme) in [(Palette::DARK, "dark"), (Palette::LIGHT, "light")] {
+        let mut app = demo(palette);
+        app.window = WINDOW;
+        let _ = app.command(Command::Show(Mode::List));
+        let columns = [
+            SortBy::Owner,
+            SortBy::Group,
+            SortBy::Permissions,
+            SortBy::Octal,
+        ];
+        let columns = columns
+            .into_iter()
+            .fold(Columns::default(), Columns::toggled);
+        let _ = app.update(Message::ShowColumns(columns));
+        render(&app, &format!("list-columns-{scheme}"));
+        let _ = app.update(Message::HeaderMenu(Point::new(620.0, 64.0)));
+        render(&app, &format!("menu-header-{scheme}"));
     }
 }
 

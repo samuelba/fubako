@@ -510,3 +510,44 @@ async fn a_folder_of_the_path_has_a_menu_of_its_own() {
     let shown = format!("{:?}", app.prompt);
     assert!(shown.contains("Properties") && !shown.contains("notes.md"));
 }
+
+#[tokio::test]
+async fn the_header_of_the_list_has_a_menu_for_its_columns() {
+    use fubako_core::sort::SortBy;
+    use iced::mouse::{Button, Event as Mouse};
+
+    let mut app = app();
+    let _ = app.command(Command::Show(crate::storage::views::Mode::List));
+    // On a title and beside them, under the toolbar.
+    for x in [400.0, 1176.0] {
+        app.menu = None;
+        let at = Point::new(x, 64.0);
+        let _alone = crate::app::preview::alone();
+        let settings = iced::Settings::default();
+        let mut window = iced_test::Simulator::with_size(settings, app.window, app.view());
+        window.point_at(at);
+        let _ = window.simulate([iced::Event::Mouse(Mouse::ButtonPressed(Button::Right))]);
+        let messages: Vec<_> = window.into_messages().collect();
+        for message in messages {
+            let _ = app.update(message);
+        }
+        assert_eq!(app.menu.as_ref().expect("it opens").at, at);
+    }
+    named(&mut app, Named::End);
+    assert!(app.menu.is_some());
+    press(&mut app, Key::Character("o".into()), Modifiers::empty());
+    named(&mut app, Named::Enter);
+    assert!(app.menu.is_none(), "it is chosen");
+    let columns = |app: &App| app.tab().folder.view.columns;
+    assert!(columns(&app).has(SortBy::Owner));
+
+    let elsewhere = Location::local("/srv/projects");
+    let _ = app.go(elsewhere, crate::app::tab::Way::To);
+    assert!(!columns(&app).has(SortBy::Owner), "each folder has its own");
+    let _ = app.command(Command::Back);
+    assert!(columns(&app).has(SortBy::Owner));
+    let _ = app.update(Message::ShowColumns(
+        crate::storage::views::Columns::default(),
+    ));
+    assert!(!columns(&app).has(SortBy::Owner));
+}

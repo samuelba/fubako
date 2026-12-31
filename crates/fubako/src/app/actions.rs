@@ -22,7 +22,7 @@ use super::menu::{self, Item, Menu, Then};
 use super::programs::{self, Program};
 use super::prompt::{self, Prompt, compress, open_with, properties::Properties};
 use super::tab::Way;
-use super::{App, Message, pathbar, sidebar};
+use super::{App, Message, columns, pathbar, sidebar};
 use crate::chooser::{Ask, What};
 use crate::desktop::terminal::{self, Words};
 use crate::work;
@@ -58,6 +58,7 @@ impl App {
             }
             Message::PlaceMenu(place) => self.place_menu(&place),
             Message::StepMenu(folder) => self.step_menu(&folder),
+            Message::HeaderMenu(at) => self.header_menu(at),
             Message::At(folder, command) => return self.act_at(folder, command),
             Message::PlaceMenuAt(at) => {
                 if let Some(menu) = &mut self.menu {
@@ -228,6 +229,18 @@ impl App {
     fn step_menu(&mut self, folder: &Location) {
         let items = contents::for_step(folder, &self.facts(folder));
         self.show_menu_beside(items);
+    }
+
+    /// Opens the menu of the list's header.
+    fn header_menu(&mut self, at: Point) {
+        let folder = &self.tab().folder;
+        let shown = columns::of(folder, folder.size.width).into_iter();
+        let shown: Vec<_> = shown.map(|(column, _)| column).collect();
+        let items = contents::for_header(folder.view.columns, &shown);
+        self.show_menu_beside(items);
+        if let Some(menu) = &mut self.menu {
+            menu.at = at;
+        }
     }
 
     /// Opens the menu of a place in the sidebar. Where it goes is told next.

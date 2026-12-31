@@ -6,6 +6,7 @@ use fubako_core::{Entry, Location};
 use super::folder::Folder;
 use super::format;
 use super::geometry::BAR;
+use crate::storage::views::Columns;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Column {
@@ -17,9 +18,31 @@ pub enum Column {
     Size,
     Kind,
     Modified,
+    Created,
+    Accessed,
+    Owner,
+    Group,
+    Permissions,
+    Octal,
 }
 
 impl Column {
+    /// The one that sorts by this.
+    pub fn by(by: SortBy) -> Self {
+        match by {
+            SortBy::Name => Self::Name,
+            SortBy::Size => Self::Size,
+            SortBy::Type => Self::Kind,
+            SortBy::Modified => Self::Modified,
+            SortBy::Created => Self::Created,
+            SortBy::Accessed => Self::Accessed,
+            SortBy::Owner => Self::Owner,
+            SortBy::Group => Self::Group,
+            SortBy::Permissions => Self::Permissions,
+            SortBy::Octal => Self::Octal,
+        }
+    }
+
     pub fn title(self) -> &'static str {
         match self {
             Self::Name => "Name",
@@ -28,6 +51,12 @@ impl Column {
             Self::Size => "Size",
             Self::Kind => "Type",
             Self::Modified => "Modified",
+            Self::Created => "Created",
+            Self::Accessed => "Accessed",
+            Self::Owner => "Owner",
+            Self::Group => "Group",
+            Self::Permissions => "Permissions",
+            Self::Octal => "Octal permissions",
         }
     }
 
@@ -38,6 +67,12 @@ impl Column {
             Self::Size => Some(SortBy::Size),
             Self::Kind => Some(SortBy::Type),
             Self::Modified => Some(SortBy::Modified),
+            Self::Created => Some(SortBy::Created),
+            Self::Accessed => Some(SortBy::Accessed),
+            Self::Owner => Some(SortBy::Owner),
+            Self::Group => Some(SortBy::Group),
+            Self::Permissions => Some(SortBy::Permissions),
+            Self::Octal => Some(SortBy::Octal),
         }
     }
 
@@ -47,7 +82,10 @@ impl Column {
             Self::From | Self::Within => 220.0,
             Self::Size => 92.0,
             Self::Kind => 168.0,
-            Self::Modified => 156.0,
+            Self::Modified | Self::Created | Self::Accessed => 156.0,
+            Self::Owner | Self::Group => 104.0,
+            Self::Permissions => 112.0,
+            Self::Octal => 136.0,
         }
     }
 
@@ -63,6 +101,12 @@ impl Column {
             Self::Size => entry.size.map_or_else(String::new, format::size),
             Self::Kind => format::kind(entry),
             Self::Modified => entry.modified.map_or_else(String::new, format::date),
+            Self::Created => entry.created.map_or_else(String::new, format::date),
+            Self::Accessed => entry.accessed.map_or_else(String::new, format::date),
+            Self::Owner => entry.owner.as_deref().unwrap_or_default().to_owned(),
+            Self::Group => entry.group.as_deref().unwrap_or_default().to_owned(),
+            Self::Permissions => entry.mode.map_or_else(String::new, format::permissions),
+            Self::Octal => entry.mode.map_or_else(String::new, format::octal),
         }
     }
 }
@@ -86,35 +130,44 @@ pub fn of(folder: &Folder, width: f32) -> Vec<(Column, f32)> {
     } else {
         folder.gathers().then_some(Column::Within)
     };
-    fitting(width, place)
+    fitting(width, place, folder.view.columns)
 }
 
 /// The columns that fit into `width`, each with its own; the name takes what the others leave.
-/// `place` is the one that tells where the files are, or were.
-fn fitting(width: f32, place: Option<Column>) -> Vec<(Column, f32)> {
+/// `place` is the one that tells where the files are, or were, and is there beside those `chosen`.
+fn fitting(width: f32, place: Option<Column>, chosen: Columns) -> Vec<(Column, f32)> {
     const LEAST_NAME: f32 = 220.0;
     let width = width - BAR - 8.0;
     // In the order they are kept when space runs out.
     let mut kept = Vec::new();
     let mut left = width - LEAST_NAME;
     let found = place.filter(|place| *place == Column::Within);
-    let others = [Some(Column::Size), Some(Column::Modified)];
-    let last = [place.filter(|_| found.is_none()), Some(Column::Kind)];
-    let wanted = std::iter::once(found).chain(others).chain(last).flatten();
-    for column in wanted {
+    let first = [
+        found,
+        Some(Column::Size),
+        Some(Column::Modified),
+        place.filter(|_| found.is_none()),
+    ];
+    // These are only there when they were asked for, so the type, which is wide, gives way to them.
+    let asked_for = [
+        Column::Created,
+        Column::Accessed,
+        Column::Owner,
+        Column::Group,
+        Column::Permissions,
+        Column::Octal,
+    ];
+    let wanted = first.into_iter().flatten().chain(asked_for);
+    let wanted = wanted.chain([Column::Kind]);
+    for column in wanted.filter(|it| it.sort().is_none_or(|by| chosen.has(by))) {
         if column.width() <= left {
             left -= column.width();
             kept.push(column);
         }
     }
-    let order = [
-        Column::From,
-        Column::Within,
-        Column::Size,
-        Column::Kind,
-        Column::Modified,
-    ];
-    let others = order.into_iter().filter(|column| kept.contains(column));
+    let order = [Column::From, Column::Within].into_iter();
+    let order = order.chain(Columns::ALL.map(Column::by));
+    let others = order.filter(|column| kept.contains(column));
     let taken: f32 = kept.iter().map(|column| column.width()).sum();
     std::iter::once((Column::Name, width - taken))
         .chain(others.map(|column| (column, column.width())))
@@ -126,7 +179,11 @@ mod tests {
     use super::*;
 
     fn shown(width: f32, place: Option<Column>) -> Vec<Column> {
-        let columns = fitting(width, place);
+        shown_of(width, place, Columns::default())
+    }
+
+    fn shown_of(width: f32, place: Option<Column>, chosen: Columns) -> Vec<Column> {
+        let columns = fitting(width, place, chosen);
         columns.into_iter().map(|(column, _)| column).collect()
     }
 
@@ -144,6 +201,35 @@ mod tests {
     }
 
     #[test]
+    fn only_the_columns_chosen_show() {
+        use Column::{From, Modified, Name, Owner, Permissions, Size};
+        let chosen = Columns::default()
+            .toggled(SortBy::Type)
+            .toggled(SortBy::Permissions)
+            .toggled(SortBy::Owner);
+        let all = [Name, Size, Modified, Owner, Permissions];
+        assert_eq!(shown_of(900.0, None, chosen), all);
+        assert_eq!(shown_of(340.0, None, chosen), [Name, Size]);
+        let none = Columns::from(Vec::new());
+        assert_eq!(shown_of(900.0, None, none), [Name]);
+        assert_eq!(shown_of(900.0, Some(From), none), [Name, From]);
+    }
+
+    #[test]
+    fn a_column_asked_for_goes_before_the_type() {
+        use Column::{Modified, Name, Owner, Size};
+        let chosen = Columns::default().toggled(SortBy::Owner);
+        assert_eq!(shown_of(720.0, None, chosen), [Name, Size, Modified, Owner]);
+    }
+
+    #[test]
+    fn each_column_is_known_by_what_it_sorts_by() {
+        for by in Columns::ALL.into_iter().chain([SortBy::Name]) {
+            assert_eq!(Column::by(by).sort(), Some(by));
+        }
+    }
+
+    #[test]
     fn files_found_say_where_they_are_below_the_folder() {
         let at = |path: &str| Location::local(path);
         assert_eq!(within(&at("/a/b/c/x"), Some(&at("/a"))), "b/c");
@@ -158,7 +244,10 @@ mod tests {
     #[test]
     fn the_columns_fill_the_width() {
         for width in [340.0, 700.0, 1400.0] {
-            let total: f32 = fitting(width, None).iter().map(|(_, width)| width).sum();
+            let total: f32 = fitting(width, None, Columns::default())
+                .iter()
+                .map(|(_, width)| width)
+                .sum();
             assert!((total + BAR + 8.0 - width).abs() < 0.01);
         }
     }

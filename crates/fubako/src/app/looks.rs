@@ -3,10 +3,11 @@
 use std::time::Duration;
 
 use fubako_core::Location;
+use fubako_core::sort::SortBy;
 use iced::Task;
 
 use super::{App, Message};
-use crate::storage::views::View;
+use crate::storage::views::{Columns, View};
 
 /// How long a change of view waits to be saved, as more are likely to follow.
 const SAVE_AFTER: Duration = Duration::from_millis(500);
@@ -50,6 +51,17 @@ impl App {
         Task::perform(tokio::time::sleep(SAVE_AFTER), move |()| {
             Message::SaveViews(number)
         })
+    }
+
+    pub(super) fn sort_by(&mut self, by: SortBy) -> Task<Message> {
+        let view = self.tab().folder.view;
+        let sort = view.sort.toggled(by);
+        self.set_view(View { sort, ..view })
+    }
+
+    pub(super) fn show_columns(&mut self, columns: Columns) -> Task<Message> {
+        let view = self.tab().folder.view;
+        self.set_view(View { columns, ..view })
     }
 
     /// Saves how folders look when it is called.

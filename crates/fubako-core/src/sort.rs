@@ -14,6 +14,13 @@ pub enum SortBy {
     Size,
     Type,
     Modified,
+    Created,
+    Accessed,
+    Owner,
+    Group,
+    Permissions,
+    /// The permissions too, for the column that has them as a number.
+    Octal,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,7 +49,10 @@ impl Sort {
             reversed: if self.by == by {
                 !self.reversed
             } else {
-                matches!(by, SortBy::Size | SortBy::Modified)
+                matches!(
+                    by,
+                    SortBy::Size | SortBy::Modified | SortBy::Created | SortBy::Accessed
+                )
             },
             by,
             ..self
@@ -61,6 +71,11 @@ impl Sort {
             SortBy::Size => a.size.cmp(&b.size).then_with(names),
             SortBy::Type => a.content_type.cmp(&b.content_type).then_with(names),
             SortBy::Modified => a.modified.cmp(&b.modified).then_with(names),
+            SortBy::Created => a.created.cmp(&b.created).then_with(names),
+            SortBy::Accessed => a.accessed.cmp(&b.accessed).then_with(names),
+            SortBy::Owner => a.owner.cmp(&b.owner).then_with(names),
+            SortBy::Group => a.group.cmp(&b.group).then_with(names),
+            SortBy::Permissions | SortBy::Octal => a.mode.cmp(&b.mode).then_with(names),
         };
         folders.then(if self.reversed {
             order.reverse()
@@ -141,5 +156,22 @@ mod tests {
             ["z", "A10.txt", ".a2.txt", "b.txt"]
         );
         assert!(!by_date.toggled(SortBy::Name).reversed);
+    }
+
+    #[test]
+    fn files_of_the_same_owner_go_by_name() {
+        let owned = |name: &str, owner: &str, accessed| {
+            let mut entry = entry(name, Kind::File);
+            (entry.owner, entry.accessed) = (Some(owner.into()), Some(accessed));
+            entry
+        };
+        let files = [
+            owned("c", "ada", 1),
+            owned("b", "root", 3),
+            owned("a", "ada", 2),
+        ];
+        let by = |by| names(Sort::default().toggled(by), &files);
+        assert_eq!(by(SortBy::Owner), ["a", "c", "b"]);
+        assert_eq!(by(SortBy::Accessed), ["b", "a", "c"]);
     }
 }

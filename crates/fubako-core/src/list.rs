@@ -8,16 +8,18 @@ use std::os::unix::ffi::OsStringExt as _;
 use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::UNIX_EPOCH;
 
 use gio::prelude::*;
 use rustix::fs::{Access, OFlags, access};
 
 use crate::entry::{Link, Trashed};
 use crate::fold::fold;
-use crate::{Entry, Error, Guard, Kind, Location, Result, favorites, pins};
+use crate::{Entry, Error, Guard, Kind, Location, Result, favorites, owners, pins};
 
 const FOLDER_TYPE: &str = "inode/directory";
-const ATTRIBUTES: &str = "standard::*,time::modified,time::modified-usec,unix::mode,\
+const ATTRIBUTES: &str = "standard::*,time::modified,time::modified-usec,time::created,\
+    time::access,unix::mode,owner::user,owner::group,\
     trash::orig-path,trash::deletion-date,access::can-read,access::can-write,\
     metadata::pinned-to-top";
 const CAN_READ: &str = "access::can-read";
@@ -223,9 +225,13 @@ fn unknown_entry(
         kind: if folder { Kind::Folder } else { Kind::File },
         size: None,
         modified: None,
+        created: None,
+        accessed: None,
         hidden: name.starts_with('.') || hidden.contains(&name),
         link: None,
         mode: None,
+        owner: None,
+        group: None,
         guard: None,
         pinned: false,
         target: None,
@@ -275,15 +281,20 @@ fn local_entry(
     } else {
         Kind::File
     };
+    let (owner, group) = owners::of(path, &metadata);
     Ok(Entry {
         folded: fold(&name),
         content_type: types.of(path, &name, &metadata),
         kind,
         size: metadata.is_file().then_some(metadata.len()),
         modified: Some(metadata.mtime()),
+        created: created(&metadata),
+        accessed: Some(metadata.atime()),
         hidden: name.starts_with('.') || hidden.contains(&name),
         link,
         mode: Some(metadata.mode() & 0o7777),
+        owner: Some(owner),
+        group: Some(group),
         guard: if metadata.is_symlink() {
             None
         } else {
@@ -295,6 +306,12 @@ fn local_entry(
         name,
         location,
     })
+}
+
+fn created(metadata: &Metadata) -> Option<i64> {
+    let since = metadata.created().ok()?.duration_since(UNIX_EPOCH).ok()?;
+    let seconds = i64::try_from(since.as_secs()).ok()?;
+    (seconds > 0).then_some(seconds)
 }
 
 /// The MIME types of the files in a folder, each kept once.
@@ -428,6 +445,16 @@ fn remote_entry(location: Location, info: &gio::FileInfo) -> Entry {
         .has_attribute("standard::content-type")
         .then(|| info.content_type())
         .flatten();
+    let time = |name| {
+        let seconds = info
+            .has_attribute(name)
+            .then(|| info.attribute_uint64(name));
+        seconds.and_then(|seconds| i64::try_from(seconds).ok())
+    };
+    let text = |name| {
+        let text = info.attribute_string(name);
+        text.map(|text| Arc::from(text.as_str()))
+    };
     Entry {
         guard: remote_guard(&location, info),
         pinned: pins::is_marked(info),
@@ -440,10 +467,9 @@ fn remote_entry(location: Location, info: &gio::FileInfo) -> Entry {
         },
         size: (kind == Kind::File && info.has_attribute("standard::size"))
             .then(|| u64::try_from(info.size()).unwrap_or(0)),
-        modified: info
-            .has_attribute("time::modified")
-            .then(|| info.attribute_uint64("time::modified"))
-            .and_then(|time| i64::try_from(time).ok()),
+        modified: time("time::modified"),
+        created: time("time::created").filter(|seconds| *seconds > 0),
+        accessed: time("time::access").filter(|seconds| *seconds > 0),
         hidden: info.boolean("standard::is-hidden") || name.starts_with('.'),
         link: (info.boolean("standard::is-symlink"))
             .then(|| info.symlink_target())
@@ -455,6 +481,8 @@ fn remote_entry(location: Location, info: &gio::FileInfo) -> Entry {
         mode: info
             .has_attribute("unix::mode")
             .then(|| info.attribute_uint32("unix::mode") & 0o7777),
+        owner: text(owners::USER),
+        group: text(owners::GROUP),
         target,
         trashed: info
             .attribute_as_string("trash::orig-path")
@@ -623,6 +651,11 @@ mod tests {
         assert_eq!(entries.len(), 7);
         let text = named(&entries, "a.txt");
         assert_eq!((text.kind, text.size), (Kind::File, Some(5)));
+        let details = crate::details::details(&text.location).unwrap();
+        assert_eq!(text.created, details.created);
+        assert!(text.accessed.is_some());
+        assert_eq!(text.mode, details.mode);
+        assert!(text.owner.is_some() && text.group.is_some());
         assert_eq!(&*text.content_type, "text/plain");
         assert!(!text.hidden && named(&entries, ".secret").hidden);
         assert!(named(&entries, "backup").hidden);
@@ -710,8 +743,13 @@ mod tests {
         info.set_file_type(gio::FileType::Regular);
         info.set_content_type("text/plain");
         info.set_size(7);
+        info.set_attribute_uint64("time::created", 0);
+        info.set_attribute_uint64("time::access", 9);
+        info.set_attribute_string("owner::user", "ada");
         let entry = remote_entry(Location::from_uri("trash:///old.txt").unwrap(), &info);
         assert_eq!((entry.size, entry.is_folder()), (Some(7), false));
+        assert_eq!((entry.created, entry.accessed), (None, Some(9)));
+        assert_eq!((entry.owner.as_deref(), entry.group), (Some("ada"), None));
         assert_eq!(entry.trashed, None);
     }
 }

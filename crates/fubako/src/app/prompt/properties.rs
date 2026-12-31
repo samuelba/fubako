@@ -408,7 +408,7 @@ impl Properties {
                 .align_y(Alignment::Center)
                 .into()
         });
-        let words = format!("Permissions ({mode:03o})");
+        let words = format!("Permissions ({})", format::octal(mode));
         let color = widget::distinct(palette.text, &words);
         let title = row![
             style::icon(Icon::Lock, 14.0, palette.muted),

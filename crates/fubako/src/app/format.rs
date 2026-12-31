@@ -115,6 +115,29 @@ fn date_in(seconds: i64, now: &Zoned) -> Option<String> {
     jiff::fmt::strtime::format(pattern, &time).ok()
 }
 
+/// The permission bits as `rwxr-xr-x`, the way `ls` writes them.
+pub fn permissions(mode: u32) -> String {
+    let who = [(6, 0o4000, 's'), (3, 0o2000, 's'), (0, 0o1000, 't')];
+    let rights = who.map(|(shift, special, letter)| {
+        let may = |bit: u32| mode >> shift & bit != 0;
+        let run = match (mode & special != 0, may(0o1)) {
+            (true, true) => letter,
+            (true, false) => letter.to_ascii_uppercase(),
+            (false, true) => 'x',
+            (false, false) => '-',
+        };
+        let read = if may(0o4) { 'r' } else { '-' };
+        let write = if may(0o2) { 'w' } else { '-' };
+        [read, write, run]
+    });
+    rights.into_iter().flatten().collect()
+}
+
+/// The permission bits as `644`, the way `chmod` takes them.
+pub fn octal(mode: u32) -> String {
+    format!("{mode:03o}")
+}
+
 /// What kind of thing `entry` is, as `PNG image`, from the system's MIME database.
 pub fn kind(entry: &Entry) -> String {
     let link = entry.link.as_ref();
@@ -155,6 +178,22 @@ mod tests {
     fn counts_are_grouped() {
         assert_eq!(count(1, "item"), "1 item");
         assert_eq!(count(50_000, "item"), "50\u{2009}000 items");
+    }
+
+    #[test]
+    fn permissions_are_written_as_ls_does() {
+        for (mode, text) in [
+            (0o644, "rw-r--r--"),
+            (0o755, "rwxr-xr-x"),
+            (0o4755, "rwsr-xr-x"),
+            (0o2640, "rw-r-S---"),
+            (0o1777, "rwxrwxrwt"),
+            (0, "---------"),
+        ] {
+            assert_eq!(permissions(mode), text);
+        }
+        let numbers = [0o644, 0o4755, 0o7, 0].map(octal);
+        assert_eq!(numbers, ["644", "4755", "007", "000"]);
     }
 
     #[test]

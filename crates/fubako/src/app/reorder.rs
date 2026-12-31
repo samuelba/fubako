@@ -444,6 +444,7 @@ mod tests {
 
     /// Presses at the first height, goes to the others, and lets go at the last.
     fn drag(heights: &[f32], escape: bool) -> Vec<Told> {
+        let _alone = crate::app::preview::alone();
         let mut window = Simulator::new(rows());
         let button = |window: &mut Simulator<'_, Told>, event| {
             let _ = window.simulate([Event::Mouse(event)]);
@@ -498,6 +499,7 @@ mod tests {
                 (Color::BLACK, Palette::DARK),
                 |key, before| (key, before),
             );
+            let _alone = crate::app::preview::alone();
             let mut window: Simulator<'_, (i32, Option<i32>)> = Simulator::new(row);
             let left = mouse::Button::Left;
             window.point_at(Point::new(from, 15.0));
