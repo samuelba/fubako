@@ -5,6 +5,7 @@
 use fubako_archive::Format;
 use fubako_core::devices::Device;
 use fubako_core::entry::plain;
+use fubako_core::places::Place;
 use fubako_core::sort::{Sort, SortBy};
 use fubako_core::templates::Template;
 use fubako_core::{Entry as File, Location};
@@ -110,13 +111,17 @@ impl Entry {
     }
 }
 
-fn bookmark(facts: &Facts<'_>, location: &Location) -> Entry {
+/// None for a folder the sidebar lists anyway.
+fn bookmark(facts: &Facts<'_>, location: &Location) -> Option<Entry> {
+    if Place::of(location).is_some() {
+        return None;
+    }
     let (icon, label) = if facts.bookmarked {
         (Icon::Bookmark, "Remove Bookmark")
     } else {
         (Icon::BookmarkAdd, "Add Bookmark")
     };
-    sends(icon, label, Message::Bookmark(location.clone()))
+    Some(sends(icon, label, Message::Bookmark(location.clone())))
 }
 
 fn as_root(facts: &Facts<'_>) -> Option<Entry> {
@@ -245,7 +250,7 @@ pub fn for_files(files: &[&File], facts: &Facts<'_>) -> Vec<Item> {
         .with(actions(facts, |action| action.fits(files)))
         .with([facts.synced.map(|synced| syncing(synced, facts.sync_page))])
         .with([
-            folder.map(|folder| bookmark(facts, folder.destination())),
+            folder.and_then(|folder| bookmark(facts, folder.destination())),
             has(
                 !listed,
                 command(Icon::Trash, "Move to Trash", "Del", Command::Trash),
@@ -374,7 +379,7 @@ pub fn for_folder(facts: &Facts<'_>, is_empty: bool) -> Vec<Item> {
         }))
         .with([facts.synced.map(|synced| syncing(synced, facts.sync_page))])
         .with([
-            has(real, bookmark(facts, facts.here)),
+            real.then(|| bookmark(facts, facts.here)).flatten(),
             has(
                 real,
                 command(Icon::Info, "Properties", "Alt+Enter", Command::Properties),
@@ -515,7 +520,7 @@ pub fn for_place(place: &Location, is_bookmark: bool, device: Option<&Device>) -
             place
                 .is_trash()
                 .then(|| command(Icon::Trash, "Empty Trash…", "", Command::EmptyTrash)),
-            is_bookmark
+            (is_bookmark && Place::of(place).is_none())
                 .then(|| to(Icon::Bookmark, "Remove Bookmark", Message::Bookmark))
                 .flatten(),
             device.filter(|device| device.removable).map(|device| {

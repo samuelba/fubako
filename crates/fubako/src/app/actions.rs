@@ -4,6 +4,7 @@ use std::collections::HashSet;
 
 use fubako_core::apps;
 use fubako_core::ops::Request;
+use fubako_core::places::Place;
 use fubako_core::templates::{self, Template};
 use fubako_core::{Entry, Error, Location, bookmarks, list, mount};
 use iced::keyboard::Key;
@@ -445,6 +446,9 @@ impl App {
 
     /// Bookmarks a folder, or takes its bookmark away.
     pub(super) fn toggle_bookmark(&mut self, location: &Location) -> Task<Message> {
+        if let Some(place) = Place::of(location) {
+            return self.toast(format!("“{}” is in the sidebar anyway", place.name()));
+        }
         let Some(path) = super::bookmark_file() else {
             return Task::none();
         };

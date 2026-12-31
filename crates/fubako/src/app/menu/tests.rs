@@ -147,6 +147,24 @@ fn facts<'a>(here: &'a Location, actions: &'a [Action]) -> Facts<'a> {
     }
 }
 
+/// Taking such a bookmark away would take the folder out of Nemo's places.
+#[test]
+fn places_are_no_matter_of_bookmarks() {
+    let home = fubako_core::places::Place::Home.location().unwrap();
+    let mut facts = facts(&home, &[]);
+    facts.bookmarked = true;
+    let work = Location::local("/srv/work");
+    for (place, removable) in [(&home, false), (&work, true)] {
+        facts.here = place;
+        for items in [
+            contents::for_place(place, true, None),
+            contents::for_folder(&facts, true),
+        ] {
+            assert_eq!(labels(&items).contains(&"Remove Bookmark"), removable);
+        }
+    }
+}
+
 /// The labels of what is possible.
 fn labels(items: &[Item]) -> Vec<&str> {
     let possible = items.iter().filter(|item| item.is_possible());

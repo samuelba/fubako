@@ -336,3 +336,12 @@ async fn a_place_in_the_sidebar_has_a_menu_where_it_was_clicked() {
     assert_eq!(menu.at, at);
     assert!(format!("{menu:?}").contains("Remove Bookmark"));
 }
+
+#[tokio::test]
+async fn a_place_is_not_bookmarked_as_well() {
+    let mut app = app();
+    let home = fubako_core::places::Place::Home.location().unwrap();
+    let _ = app.update(Message::Bookmark(home));
+    let said = app.toast.as_ref().map(|toast| toast.text.as_str());
+    assert_eq!(said, Some("“Home” is in the sidebar anyway"));
+}

@@ -105,6 +105,13 @@ fn device(device: &Device) -> Item {
     }
 }
 
+/// The bookmarks that are not among the places anyway. Nemo keeps the user's folders among the
+/// bookmarks, and shows the first of them as places of its own, so they have to stay in the file.
+pub fn own(bookmarks: &[Bookmark]) -> impl Iterator<Item = &Bookmark> {
+    let bookmarks = bookmarks.iter();
+    bookmarks.filter(|bookmark| Place::of(&bookmark.location).is_none())
+}
+
 /// What the sidebar lists.
 pub fn sections(bookmarks: &[Bookmark], devices: &[Device]) -> Vec<Section> {
     let place = |place: Place| {
@@ -119,8 +126,9 @@ pub fn sections(bookmarks: &[Bookmark], devices: &[Device]) -> Vec<Section> {
             .filter_map(place)
             .collect(),
     }];
-    if !bookmarks.is_empty() {
-        let items = bookmarks.iter().map(|bookmark| {
+    let mut bookmarks = own(bookmarks).peekable();
+    if bookmarks.peek().is_some() {
+        let items = bookmarks.map(|bookmark| {
             let icon = if bookmark.location.is_local() {
                 Icon::Bookmark
             } else {
@@ -257,6 +265,11 @@ mod tests {
             titles(sections(&one, &[])),
             ["Places", "Bookmarks", "Devices"]
         );
+        let home = Bookmark::new(Place::Home.location().unwrap());
+        let only_places = titles(sections(std::slice::from_ref(&home), &[]));
+        assert_eq!(only_places, ["Places", "Devices"]);
+        let [work] = one;
+        assert_eq!(sections(&[home, work], &[])[1].items.len(), 1);
     }
 
     #[test]

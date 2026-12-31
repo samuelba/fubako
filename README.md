@@ -91,8 +91,9 @@ no answer. When there is one, a notice offers
 | **Root** | **Open as Root** opens the folder in a tab with a warning, after asking for the password. The window itself never runs as root. |
 | **Your own entries** | Add programs to the context menu, for certain kinds of files if you wish. They start without a shell, and commands that hand a file name to one, such as `sh -c {file}`, are refused. |
 
-Bookmarks are shared with Nemo, Nautilus and the file dialogs of GTK. Copy, cut and drag files to
-and from other programs.
+Bookmarks are shared with Nemo, Nautilus and the file dialogs of GTK. Those for folders that are
+under Places anyway, as Nemo makes them, are left in that file but not listed again. Copy, cut and
+drag files to and from other programs.
 
 ![Two panes in the light scheme: icons on the left, a list on the right with the context menu of a document](docs/screenshots/panes.webp)
 
