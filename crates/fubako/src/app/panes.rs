@@ -11,6 +11,7 @@ use iced::{Alignment, Element, Length, Padding, Task};
 use super::dragging::Zone;
 use super::jobs::Purpose;
 use super::keys::Command;
+use super::reorder::{Axis, reorder};
 use super::splitter::{self, Colors};
 use super::tab::{self, Tab, Way};
 use super::{App, Message, drops};
@@ -212,6 +213,7 @@ impl App {
     fn tab_strip(&self, shown: &Tab, in_use: bool) -> Element<'_, Message> {
         let palette = self.palette;
         let pane = self.tabs.iter().filter(|tab| tab.right == shown.right);
+        let order = pane.clone().map(|tab| tab.id).collect();
         let tabs = pane.map(|tab| {
             let shown = tab.id == shown.id;
             let bright = shown && in_use;
@@ -256,12 +258,13 @@ impl App {
         let open = Message::Command(Command::NewTab);
         let open = Message::InPane(shown.id, Box::new(open));
         let new = widget::small_icon_button(Icon::Plus, "New tab (Ctrl+T)", palette, Some(open));
-        Row::with_children(tabs)
+        let strip = Row::with_children(tabs)
             .push(new)
             .spacing(space::XS)
             .padding([space::XS, space::S])
-            .align_y(Alignment::Center)
-            .into()
+            .align_y(Alignment::Center);
+        let colors = (palette.background, palette);
+        reorder(strip, Axis::Across, order, colors, Message::MoveTab)
     }
 }
 
@@ -323,6 +326,34 @@ mod tests {
         let _ = app.command(Command::TogglePanes);
         assert_eq!((shown(&app), app.tabs.len()), ((documents(), None), 1));
         assert_eq!(app.closed.len(), 2, "they can be opened again");
+    }
+
+    #[tokio::test]
+    async fn tabs_move_within_their_pane() {
+        let mut app = two();
+        for path in ["/c", "/d"] {
+            let _ = app.command(Command::NewTab);
+            let _ = app.go(at(path), Way::To);
+        }
+        let order = |app: &App| -> Vec<String> {
+            let tabs = app.tabs.iter().filter(|tab| tab.right);
+            tabs.map(|tab| tab.location().label()).collect()
+        };
+        assert_eq!(order(&app), ["b", "c", "d"]);
+        let right: Vec<_> = app.tabs.iter().filter(|tab| tab.right).collect();
+        let ids: Vec<_> = right.iter().map(|tab| tab.id).collect();
+        let left = app.other.unwrap();
+        for (moved, before, after) in [
+            (ids[2], Some(ids[0]), ["d", "b", "c"]),
+            (ids[2], None, ["b", "c", "d"]),
+            (ids[0], Some(ids[2]), ["c", "b", "d"]),
+            (ids[0], Some(left), ["c", "d", "b"]),
+        ] {
+            let _ = app.update(Message::MoveTab(moved, before));
+            assert_eq!(order(&app), after);
+            assert_eq!(app.tab().location(), &at("/d"), "it stays in sight");
+        }
+        assert_eq!(app.other, Some(left));
     }
 
     #[tokio::test]

@@ -201,6 +201,8 @@ pub enum Message {
     Files(tab::Id, files::Event),
     ShowTab(tab::Id),
     CloseTab(tab::Id),
+    /// Puts a tab before another, or last.
+    MoveTab(tab::Id, Option<tab::Id>),
     /// Something for the pane that shows this tab, which is in use from now on.
     InPane(tab::Id, Box<Message>),
     /// The part of the width the left pane gets.
@@ -706,6 +708,7 @@ impl App {
                 }
             }
             Message::CloseTab(id) => return self.close_tab(id),
+            Message::MoveTab(id, before) => self.move_tab(id, before),
             Message::Go(location) => return self.go(location, Way::To),
             Message::OpenTab(location) => return self.open_tab_behind(location),
             Message::OpenAcross(location) => return self.open_across(location),

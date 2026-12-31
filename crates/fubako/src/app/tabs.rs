@@ -130,6 +130,23 @@ impl App {
         }
     }
 
+    /// Puts a tab before another one of its pane, or last there.
+    pub(super) fn move_tab(&mut self, id: tab::Id, before: Option<tab::Id>) {
+        let Some(from) = self.index_of(id) else {
+            return;
+        };
+        let current = self.tab().id;
+        let tab = self.tabs.remove(from);
+        let in_pane = |it: &Tab| it.right == tab.right;
+        let mut tabs = self.tabs.iter();
+        let place = tabs.position(|it| in_pane(it) && Some(it.id) == before);
+        let last = || self.tabs.iter().rposition(in_pane).map(|last| last + 1);
+        let place = place.or_else(last).unwrap_or(from);
+        self.tabs.insert(place, tab);
+        self.current = self.index_of(current).unwrap_or(0);
+        self.behind = 0;
+    }
+
     pub(super) fn close_tab(&mut self, id: tab::Id) -> Task<Message> {
         if self.tabs.len() == 1 {
             return self.command(Command::Quit);

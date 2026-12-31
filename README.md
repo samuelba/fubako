@@ -80,7 +80,7 @@ no answer. When there is one, a notice offers
 | **Path** | Breadcrumbs that turn into a text field with Ctrl+L, a click beside them, or by typing `/` or `~`. It completes names, knows `~`, `$HOME` and addresses such as `smb://nas/photos`, and Tab accepts. The path of a file opens its folder and selects it. Each folder of the breadcrumbs has a context menu, to open it in a tab, the other pane or a terminal, for example. |
 | **Typing** | Shows only the files whose names match, in this folder only. A few letters are enough: `anrp` finds `annual report.pdf`. Enter opens, Esc ends it. A setting jumps from match to match among all files instead. |
 | **Search** | Ctrl+F looks through the folder and everything below it, and shows what it finds as it goes. |
-| **Views** | Icons or a list, tabs, and two panes with F3 or **Open in Other Pane**. Each folder keeps the look you gave it. |
+| **Views** | Icons or a list, tabs, and two panes with F3 or **Open in Other Pane**. Drag tabs to put them in another order. Each folder keeps the look you gave it. |
 | **Files** | Copying, moving and deleting run in the background, with progress, and ask what to do when a name is taken. Drop files on a folder, a tab, the sidebar or a part of the path. Copying, moving, renaming and the trash can be undone. Select several files and press F2 to rename them all, with a preview of the new names. |
 | **Properties** | Alt+Enter shows size, dates and permissions, calculates the SHA-256 checksum, and sets the program that opens files of this kind. |
 | **Preview** | Space shows the selected file: pictures, text with colors, Markdown, music tags, what is in an archive, how large a folder is, and the thumbnails of videos, PDFs and documents. |

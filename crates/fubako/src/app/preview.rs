@@ -442,6 +442,19 @@ async fn a_bookmark_draws_while_it_is_dragged() {
 }
 
 #[tokio::test]
+async fn a_tab_draws_while_it_is_dragged() {
+    for (palette, name) in [(Palette::DARK, "tabs-dark"), (Palette::LIGHT, "tabs-light")] {
+        let mut app = demo(palette);
+        for path in ["/srv/photos/2026", "/srv/projects"] {
+            let _ = app.open_tab_behind(Location::local(path));
+        }
+        let points = [(260.0, 66.0), (300.0, 70.0), (720.0, 80.0)];
+        let points = points.map(|(x, y)| Point::new(x, y));
+        render_after(&app, name, WINDOW, &points);
+    }
+}
+
+#[tokio::test]
 async fn folders_without_files_say_why() {
     let mut app = demo(Palette::DARK);
     app.tab_mut()

@@ -1,94 +1,164 @@
-//! A column whose rows can be dragged into another order.
+//! A column or a row whose items can be dragged into another order.
 //!
 //! The pointer stays with iced for that, unlike when files are dragged, which other windows are
-//! to know about. The rows are told apart by the folders they stand for.
+//! to know about. The items are told apart by the keys they stand for.
 
-use fubako_core::Location;
 use fubako_ui::{Palette, radius};
 use iced::advanced::renderer::Quad;
 use iced::advanced::widget::{Operation, Tree, tree};
 use iced::advanced::{Clipboard, Layout, Renderer as _, Shell, Widget, layout, overlay, renderer};
 use iced::keyboard::{self, key::Named};
 use iced::{
-    Border, Element, Event, Length, Point, Rectangle, Renderer, Size, Theme, Vector, mouse,
+    Border, Color, Element, Event, Length, Point, Rectangle, Renderer, Size, Theme, Vector, mouse,
 };
 
 /// How far the pointer moves before this is no click any more.
 const SLACK: f32 = 5.0;
-/// The line where the row would go.
+/// The line where the item would go.
 const LINE: f32 = 2.0;
 
-struct Reorder<'a, Message> {
-    rows: Element<'a, Message>,
-    keys: Vec<Location>,
-    palette: Palette,
-    /// Hears which row goes before which other one, or to the end.
-    on_move: fn(Location, Option<Location>) -> Message,
+/// The way the items follow each other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Axis {
+    Down,
+    Across,
 }
 
-/// `rows`, a column with a row for each of `keys`.
-pub fn reorder<'a, Message: 'a>(
-    rows: impl Into<Element<'a, Message>>,
-    keys: Vec<Location>,
+impl Axis {
+    fn of(self, point: Point) -> f32 {
+        match self {
+            Self::Down => point.y,
+            Self::Across => point.x,
+        }
+    }
+
+    /// Where `item` starts and ends.
+    fn span(self, item: &Rectangle) -> (f32, f32) {
+        let start = self.of(item.position());
+        match self {
+            Self::Down => (start, start + item.height),
+            Self::Across => (start, start + item.width),
+        }
+    }
+
+    fn vector(self, length: f32) -> Vector {
+        match self {
+            Self::Down => Vector::new(0.0, length),
+            Self::Across => Vector::new(length, 0.0),
+        }
+    }
+
+    /// A line across the way at this place, as long as `item` is wide.
+    fn line(self, at: f32, item: &Rectangle) -> Rectangle {
+        let start = at - LINE / 2.0;
+        match self {
+            Self::Down => Rectangle {
+                y: start,
+                height: LINE,
+                ..*item
+            },
+            Self::Across => Rectangle {
+                x: start,
+                width: LINE,
+                ..*item
+            },
+        }
+    }
+}
+
+struct Reorder<'a, Key, Message> {
+    items: Element<'a, Message>,
+    axis: Axis,
+    keys: Vec<Key>,
+    /// The color they lie on.
+    ground: Color,
     palette: Palette,
-    on_move: fn(Location, Option<Location>) -> Message,
+    /// Hears which item goes before which other one, or to the end.
+    on_move: fn(Key, Option<Key>) -> Message,
+}
+
+/// `items`, a column or a row with one for each of `keys`. What comes after those stays there.
+pub fn reorder<'a, Key: Clone + PartialEq + 'static, Message: 'a>(
+    items: impl Into<Element<'a, Message>>,
+    axis: Axis,
+    keys: Vec<Key>,
+    (ground, palette): (Color, Palette),
+    on_move: fn(Key, Option<Key>) -> Message,
 ) -> Element<'a, Message> {
     Element::new(Reorder {
-        rows: rows.into(),
+        items: items.into(),
+        axis,
         keys,
+        ground,
         palette,
         on_move,
     })
 }
 
 #[derive(Debug, Default)]
-enum Drag {
+enum Drag<Key> {
     #[default]
     None,
-    /// The button is down on a row since the pointer was here.
-    Held(Location, Point),
-    /// A row follows the pointer, which is this far below its top.
-    Moving(Location, f32),
+    /// The button is down on an item since the pointer was here.
+    Held(Key, Point),
+    /// An item follows the pointer, which is this far from its start.
+    Moving(Key, f32),
     /// It was called off, and the button is still down.
     Over,
 }
 
-impl Drag {
+impl<Key> Drag<Key> {
     fn is_on(&self) -> bool {
         matches!(self, Self::Moving(..) | Self::Over)
     }
 }
 
-/// The place among `rows` that something dropped at this height goes to.
-fn slot(rows: &[Rectangle], y: f32) -> usize {
-    rows.iter().filter(|row| row.center_y() < y).count()
-}
-
-impl<Message> Reorder<'_, Message> {
-    /// The row that moves, and where it would go, if that is elsewhere.
-    fn target(&self, key: &Location, rows: &[Rectangle], y: f32) -> Option<(usize, usize)> {
-        let from = self.keys.iter().position(|it| it == key)?;
-        let to = slot(rows, y);
-        (to != from && to != from + 1).then_some((from, to))
+impl<Key: Clone + PartialEq, Message> Reorder<'_, Key, Message> {
+    /// The bounds of the items that can be moved.
+    fn bounds(&self, layout: Layout<'_>) -> Vec<Rectangle> {
+        let items = layout.children().take(self.keys.len());
+        items.map(|item| item.bounds()).collect()
     }
 
-    /// Follows the button and the pointer. True if the rows are not to know.
+    /// Where the item goes that is let go here, if that is elsewhere.
+    fn target(&self, key: &Key, bounds: &[Rectangle], at: Point) -> Option<usize> {
+        let from = self.keys.iter().position(|it| it == key)?;
+        let passed = |item: &&Rectangle| self.axis.of(item.center()) < self.axis.of(at);
+        let to = bounds.iter().filter(passed).count();
+        (to != from && to != from + 1).then_some(to)
+    }
+
+    /// The place between two items where one would go.
+    fn gap(&self, bounds: &[Rectangle], to: usize) -> Option<f32> {
+        let before = to.checked_sub(1).and_then(|it| bounds.get(it));
+        let end = before.map(|item| self.axis.span(item).1);
+        let start = bounds.get(to).map(|item| self.axis.span(item).0);
+        match (end, start) {
+            (Some(end), Some(start)) => Some(f32::midpoint(end, start)),
+            (end, start) => end.or(start),
+        }
+    }
+
+    /// Follows the button and the pointer. True if the items are not to know.
     fn follow(
         &self,
-        drag: &mut Drag,
+        drag: &mut Drag<Key>,
         event: &Event,
-        rows: &[Rectangle],
+        bounds: &[Rectangle],
         pointer: Option<Point>,
         shell: &mut Shell<'_, Message>,
     ) -> bool {
         match (event, &*drag) {
             (Event::Mouse(mouse::Event::CursorMoved { .. }), Drag::Held(key, from)) => {
-                let Some(at) = pointer.filter(|at| at.distance(*from) > SLACK) else {
+                if pointer.is_none_or(|at| at.distance(*from) <= SLACK) {
                     return false;
-                };
+                }
                 let own = self.keys.iter().position(|it| it == key);
-                *drag = match own.and_then(|own| rows.get(own)) {
-                    Some(row) => Drag::Moving(key.clone(), at.y.min(from.y).max(row.y) - row.y),
+                *drag = match own.and_then(|own| bounds.get(own)) {
+                    Some(item) => {
+                        let grip = self.axis.of(*from) - self.axis.span(item).0;
+                        Drag::Moving(key.clone(), grip)
+                    }
                     None => Drag::Over,
                 };
                 shell.request_redraw();
@@ -110,7 +180,7 @@ impl<Message> Reorder<'_, Message> {
             (Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)), _) => {
                 let done = std::mem::take(drag);
                 if let Drag::Moving(key, _) = &done
-                    && let Some((_, to)) = pointer.and_then(|at| self.target(key, rows, at.y))
+                    && let Some(to) = pointer.and_then(|at| self.target(key, bounds, at))
                 {
                     shell.publish((self.on_move)(key.clone(), self.keys.get(to).cloned()));
                 }
@@ -125,43 +195,40 @@ impl<Message> Reorder<'_, Message> {
         drag.is_on()
     }
 
-    /// The moving row at the pointer, and a line where it would go.
+    /// The moving item at the pointer, and a line where it would go.
     fn draw_moving(
         &self,
         renderer: &mut Renderer,
-        rows: &[Rectangle],
-        (key, grip): (&Location, f32),
+        bounds: &[Rectangle],
+        (key, grip): (&Key, f32),
         pointer: Point,
         visible: Rectangle,
-        draw_rows: impl FnOnce(&mut Renderer, &Rectangle),
+        draw_items: impl FnOnce(&mut Renderer, &Rectangle),
     ) {
         let own = self.keys.iter().position(|it| it == key);
-        let (Some(own), Some(first), Some(last)) =
-            (own.and_then(|own| rows.get(own)), rows.first(), rows.last())
-        else {
+        let (Some(own), Some(first), Some(last)) = (
+            own.and_then(|own| bounds.get(own)),
+            bounds.first(),
+            bounds.last(),
+        ) else {
             return;
         };
         let palette = self.palette;
-        let above = Vector::new(
-            0.0,
-            (pointer.y - grip).clamp(first.y, last.y.max(first.y)) - own.y,
-        );
-        let line = self.target(key, rows, pointer.y).map(|(_, to)| {
-            let y = rows.get(to).map_or(last.y + last.height, |row| row.y);
-            Rectangle {
-                y: y - LINE / 2.0,
-                height: LINE,
-                ..*own
-            }
-        });
+        let start = |item| self.axis.span(item).0;
+        let place =
+            (self.axis.of(pointer) - grip).clamp(start(first), start(last).max(start(first)));
+        let shift = self.axis.vector(place - start(own));
+        let gap = self.target(key, bounds, pointer);
+        let gap = gap.and_then(|to| self.gap(bounds, to));
+        let line = gap.map(|at| self.axis.line(at, own));
         let plain = |bounds| Quad {
             bounds,
             ..Quad::default()
         };
         renderer.with_layer(visible, |renderer| {
-            renderer.fill_quad(plain(*own), palette.surface[0].scale_alpha(0.6));
+            renderer.fill_quad(plain(*own), self.ground.scale_alpha(0.6));
             let card = Quad {
-                bounds: *own + above,
+                bounds: *own + shift,
                 border: Border {
                     color: palette.border,
                     width: 1.0,
@@ -171,11 +238,11 @@ impl<Message> Reorder<'_, Message> {
             };
             renderer.fill_quad(card, palette.surface[2]);
         });
-        let Some(shown) = (*own + above).intersection(&visible) else {
+        let Some(shown) = (*own + shift).intersection(&visible) else {
             return;
         };
         renderer.with_layer(shown, |renderer| {
-            renderer.with_translation(above, |renderer| draw_rows(renderer, own));
+            renderer.with_translation(shift, |renderer| draw_items(renderer, own));
         });
         if let Some(line) = line {
             renderer.with_layer(visible, |renderer| {
@@ -185,29 +252,28 @@ impl<Message> Reorder<'_, Message> {
     }
 }
 
-fn bounds_of(layout: Layout<'_>) -> Vec<Rectangle> {
-    layout.children().map(|row| row.bounds()).collect()
-}
-
-impl<Message> Widget<Message, Theme, Renderer> for Reorder<'_, Message> {
+impl<Key, Message> Widget<Message, Theme, Renderer> for Reorder<'_, Key, Message>
+where
+    Key: Clone + PartialEq + 'static,
+{
     fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<Drag>()
+        tree::Tag::of::<Drag<Key>>()
     }
 
     fn state(&self) -> tree::State {
-        tree::State::new(Drag::default())
+        tree::State::new(Drag::<Key>::default())
     }
 
     fn children(&self) -> Vec<Tree> {
-        vec![Tree::new(&self.rows)]
+        vec![Tree::new(&self.items)]
     }
 
     fn diff(&self, tree: &mut Tree) {
-        tree.diff_children(std::slice::from_ref(&self.rows));
+        tree.diff_children(std::slice::from_ref(&self.items));
     }
 
     fn size(&self) -> Size<Length> {
-        self.rows.as_widget().size()
+        self.items.as_widget().size()
     }
 
     fn layout(
@@ -216,8 +282,8 @@ impl<Message> Widget<Message, Theme, Renderer> for Reorder<'_, Message> {
         renderer: &Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
-        let rows = self.rows.as_widget_mut();
-        rows.layout(&mut tree.children[0], renderer, limits)
+        let items = self.items.as_widget_mut();
+        items.layout(&mut tree.children[0], renderer, limits)
     }
 
     fn operate(
@@ -227,8 +293,8 @@ impl<Message> Widget<Message, Theme, Renderer> for Reorder<'_, Message> {
         renderer: &Renderer,
         operation: &mut dyn Operation,
     ) {
-        let rows = self.rows.as_widget_mut();
-        rows.operate(&mut tree.children[0], layout, renderer, operation);
+        let items = self.items.as_widget_mut();
+        items.operate(&mut tree.children[0], layout, renderer, operation);
     }
 
     fn update(
@@ -242,15 +308,15 @@ impl<Message> Widget<Message, Theme, Renderer> for Reorder<'_, Message> {
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        let bounds = bounds_of(layout);
-        let drag = tree.state.downcast_mut::<Drag>();
-        // Outside of the sidebar the pointer still leads the row.
+        let bounds = self.bounds(layout);
+        let drag = tree.state.downcast_mut::<Drag<Key>>();
+        // Beside the items the pointer still leads the one that moves.
         let pointer = cursor.land().position();
         let alone = self.follow(drag, event, &bounds, pointer, shell);
         if let Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) = event {
-            let row = |at: &Point| bounds.iter().position(|row| row.contains(*at));
-            let pressed = cursor.position().and_then(|at| Some((row(&at)?, at)));
-            let pressed = pressed.and_then(|(row, at)| Some((self.keys.get(row)?, at)));
+            let item = |at: &Point| bounds.iter().position(|item| item.contains(*at));
+            let pressed = cursor.position().and_then(|at| Some((item(&at)?, at)));
+            let pressed = pressed.and_then(|(item, at)| Some((self.keys.get(item)?, at)));
             *drag = pressed.map_or(Drag::None, |(key, at)| Drag::Held(key.clone(), at));
         }
         // The button that was pressed is to notice that it is not any more, but not as a click.
@@ -259,7 +325,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Reorder<'_, Message> {
         } else {
             cursor
         };
-        self.rows.as_widget_mut().update(
+        self.items.as_widget_mut().update(
             &mut tree.children[0],
             event,
             layout,
@@ -281,19 +347,19 @@ impl<Message> Widget<Message, Theme, Renderer> for Reorder<'_, Message> {
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        let rows = self.rows.as_widget();
+        let items = self.items.as_widget();
         let child = &tree.children[0];
-        let drag = tree.state.downcast_ref::<Drag>();
+        let drag = tree.state.downcast_ref::<Drag<Key>>();
         if !drag.is_on() {
-            rows.draw(child, renderer, theme, style, layout, cursor, viewport);
+            items.draw(child, renderer, theme, style, layout, cursor, viewport);
             return;
         }
         let nowhere = mouse::Cursor::Unavailable;
-        rows.draw(child, renderer, theme, style, layout, nowhere, viewport);
+        items.draw(child, renderer, theme, style, layout, nowhere, viewport);
         if let Drag::Moving(key, grip) = drag
             && let Some(pointer) = cursor.land().position()
         {
-            let bounds = bounds_of(layout);
+            let bounds = self.bounds(layout);
             let moving = (key, *grip);
             self.draw_moving(
                 renderer,
@@ -302,7 +368,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Reorder<'_, Message> {
                 pointer,
                 *viewport,
                 |renderer, own| {
-                    rows.draw(child, renderer, theme, style, layout, nowhere, own);
+                    items.draw(child, renderer, theme, style, layout, nowhere, own);
                 },
             );
         }
@@ -316,11 +382,11 @@ impl<Message> Widget<Message, Theme, Renderer> for Reorder<'_, Message> {
         viewport: &Rectangle,
         renderer: &Renderer,
     ) -> mouse::Interaction {
-        if let Drag::Moving(..) = tree.state.downcast_ref::<Drag>() {
+        if let Drag::Moving(..) = tree.state.downcast_ref::<Drag<Key>>() {
             return mouse::Interaction::Grabbing;
         }
-        let rows = self.rows.as_widget();
-        rows.mouse_interaction(&tree.children[0], layout, cursor, viewport, renderer)
+        let items = self.items.as_widget();
+        items.mouse_interaction(&tree.children[0], layout, cursor, viewport, renderer)
     }
 
     fn overlay<'b>(
@@ -331,8 +397,8 @@ impl<Message> Widget<Message, Theme, Renderer> for Reorder<'_, Message> {
         viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
-        let rows = self.rows.as_widget_mut();
-        rows.overlay(
+        let items = self.items.as_widget_mut();
+        items.overlay(
             &mut tree.children[0],
             layout,
             renderer,
@@ -344,8 +410,10 @@ impl<Message> Widget<Message, Theme, Renderer> for Reorder<'_, Message> {
 
 #[cfg(test)]
 mod tests {
-    use iced::widget::{Column, button, text};
+    use iced::widget::{Column, Row, button, text};
     use iced_test::Simulator;
+
+    use fubako_core::Location;
 
     use super::*;
 
@@ -367,8 +435,9 @@ mod tests {
         };
         reorder(
             Column::with_children((0..KEYS.len()).map(row)),
+            Axis::Down,
             KEYS.map(Location::local).into(),
-            Palette::DARK,
+            (Color::BLACK, Palette::DARK),
             |key, before| Told::Moved(key.display(), before.map(|it| it.display())),
         )
     }
@@ -415,5 +484,34 @@ mod tests {
     #[test]
     fn a_click_is_still_one() {
         assert_eq!(drag(&[40.0], false), [Told::Clicked(1)]);
+    }
+
+    #[test]
+    fn what_follows_the_items_of_a_row_stays_there() {
+        let moved = |from: f32, to: f32| {
+            let item = |label| button(text(label)).width(100).height(30).into();
+            let row = Row::with_children(["1", "2", "more"].map(item)).spacing(4);
+            let row = reorder(
+                row,
+                Axis::Across,
+                vec![1, 2],
+                (Color::BLACK, Palette::DARK),
+                |key, before| (key, before),
+            );
+            let mut window: Simulator<'_, (i32, Option<i32>)> = Simulator::new(row);
+            let left = mouse::Button::Left;
+            window.point_at(Point::new(from, 15.0));
+            let _ = window.simulate([Event::Mouse(mouse::Event::ButtonPressed(left))]);
+            let position = Point::new(to, 300.0);
+            window.point_at(position);
+            let _ = window.simulate([
+                Event::Mouse(mouse::Event::CursorMoved { position }),
+                Event::Mouse(mouse::Event::ButtonReleased(left)),
+            ]);
+            window.into_messages().collect::<Vec<_>>()
+        };
+        assert_eq!(moved(20.0, 290.0), [(1, None)], "behind the last item");
+        assert_eq!(moved(150.0, 10.0), [(2, Some(1))]);
+        assert_eq!(moved(250.0, 10.0), [], "it is none of them");
     }
 }

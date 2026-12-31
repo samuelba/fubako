@@ -9,7 +9,7 @@ use fubako_ui::{Palette, space, widget};
 use iced::widget::{Column, button, container, mouse_area, row, scrollable, text};
 use iced::{Alignment, Element, Font, Length, font};
 
-use super::reorder::reorder;
+use super::reorder::{Axis, reorder};
 use super::{drops, style};
 
 pub const WIDTH: f32 = 204.0;
@@ -216,7 +216,13 @@ pub fn view<'a, Message: Clone + 'a>(
         let rows = Column::with_children(rows).spacing(1);
         list = list.push(if section.title == BOOKMARKS {
             let keys = section.items.iter().filter_map(Item::location);
-            reorder(rows, keys.cloned().collect(), palette, does.reorder)
+            reorder(
+                rows,
+                Axis::Down,
+                keys.cloned().collect(),
+                (palette.surface[0], palette),
+                does.reorder,
+            )
         } else {
             rows.into()
         });
