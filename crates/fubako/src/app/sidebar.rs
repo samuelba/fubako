@@ -281,7 +281,7 @@ fn row_of<'a, Message: Clone + 'a>(
     }
     if let Some((id, label)) = &item.eject {
         let eject = Some((does.eject)(id.clone()));
-        let eject = widget::small_icon_button(Icon::Eject, label, palette, eject);
+        let eject = widget::small_icon_button(Icon::Eject, *label, palette, eject);
         entry = row![entry, eject].align_y(Alignment::Center).into();
     }
     entry

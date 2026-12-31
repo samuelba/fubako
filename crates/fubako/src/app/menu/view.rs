@@ -167,7 +167,7 @@ fn entry(
     if let Does::Open(_) = entry.does {
         content = content.push(style::icon(Icon::Right, 13.0, tone));
     } else if !entry.keys.is_empty() {
-        content = content.push(words(entry.keys.to_owned(), tone).size(12));
+        content = content.push(words(entry.keys.clone(), tone).size(12));
     }
     let fill = (marked && possible).then_some(palette.surface[2]);
     let content = button(container(content).center_y(Length::Fill))

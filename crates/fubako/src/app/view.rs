@@ -136,14 +136,17 @@ impl App {
             .into()
     }
 
+    /// A button for a command, whose keys it tells.
     fn command_button(
         &self,
         icon: Icon,
-        label: &'static str,
+        label: &str,
         active: bool,
-        command: Option<Command>,
+        command: Command,
+        possible: bool,
     ) -> Element<'_, Message> {
-        let message = command.map(Message::Command);
+        let label = self.bindings.label(label, command);
+        let message = possible.then_some(Message::Command(command));
         widget::icon_button(icon, label, self.palette, active, message)
     }
 
@@ -157,62 +160,70 @@ impl App {
         } else {
             Message::Command(Command::Search)
         };
-        let when = |possible: bool, command| possible.then_some(command);
-        let button = |icon, label, command| self.command_button(icon, label, false, command);
+        let button = |icon, label, command, possible| {
+            self.command_button(icon, label, false, command, possible)
+        };
         let whole = self.choosing.is_none();
         row![
             self.command_button(
                 Icon::Sidebar,
-                "Sidebar (F9)",
+                "Sidebar",
                 self.settings.sidebar,
-                Some(Command::ToggleSidebar)
+                Command::ToggleSidebar,
+                true
             ),
             button(
                 Icon::Back,
-                "Back (Alt+Left)",
-                when(tab.can_go_back() || searching, Command::Back)
+                "Back",
+                Command::Back,
+                tab.can_go_back() || searching
             ),
             button(
                 Icon::Forward,
-                "Forward (Alt+Right)",
-                when(tab.can_go_forward(), Command::Forward)
+                "Forward",
+                Command::Forward,
+                tab.can_go_forward()
             ),
-            button(Icon::Up, "Up (Alt+Up)", when(up, Command::Up)),
-            roomy.then(|| button(Icon::Refresh, "Reload (F5)", Some(Command::Reload))),
+            button(Icon::Up, "Up", Command::Up, up),
+            roomy.then(|| button(Icon::Refresh, "Reload", Command::Reload, true)),
             self.path_bar(),
-            (roomy && whole).then(|| button(Icon::Plus, "New tab (Ctrl+T)", Some(Command::NewTab))),
+            (roomy && whole).then(|| button(Icon::Plus, "New tab", Command::NewTab, true)),
             widget::icon_button(
                 Icon::Search,
-                "Search (Ctrl+F)",
+                self.bindings.label("Search", Command::Search),
                 self.palette,
                 searching,
                 Some(search)
             ),
             self.command_button(
                 Icon::Grid,
-                "Icons (Ctrl+1)",
+                "Icons",
                 mode == Mode::Grid,
-                Some(Command::Show(Mode::Grid))
+                Command::Show(Mode::Grid),
+                true
             ),
             self.command_button(
                 Icon::List,
-                "List (Ctrl+2)",
+                "List",
                 mode == Mode::List,
-                Some(Command::Show(Mode::List))
+                Command::Show(Mode::List),
+                true
             ),
             (roomy && whole).then(|| self.command_button(
                 Icon::DualPane,
-                "Second pane (F3)",
+                "Second pane",
                 self.other.is_some(),
-                Some(Command::TogglePanes)
+                Command::TogglePanes,
+                true
             )),
             self.command_button(
                 Icon::Preview,
-                "Preview (Space)",
+                "Preview",
                 self.settings.preview,
-                Some(Command::TogglePreview)
+                Command::TogglePreview,
+                true
             ),
-            whole.then(|| button(Icon::Settings, "Settings (Ctrl+,)", Some(Command::Settings))),
+            whole.then(|| button(Icon::Settings, "Settings", Command::Settings, true)),
         ]
         .spacing(space::XS)
         .padding(space::S)
@@ -443,7 +454,7 @@ impl App {
                 let outcome = search.outcome?;
                 let name = self.name_of(tab.location());
                 let title = format!("Nothing in “{name}” is named “{}”", search.text.trim());
-                let hidden = "Hidden files were left out (Ctrl+H includes them)".to_owned();
+                let hidden = self.hidden_note("Hidden files were left out", "includes them");
                 let hidden = (!folder.show_hidden).then_some(hidden);
                 let more = search::closed(outcome.closed).or(hidden);
                 (Icon::Search, palette.muted, title, more)
@@ -460,7 +471,7 @@ impl App {
                 let hidden = folder.hidden();
                 let hidden = (hidden > 0).then(|| {
                     let count = format::count(hidden, "hidden file");
-                    format!("{count} (Ctrl+H shows them)")
+                    self.hidden_note(&count, "shows them")
                 });
                 (Icon::FolderOpen, palette.muted, title.to_owned(), hidden)
             }
@@ -504,6 +515,14 @@ impl App {
                 .center(Length::Fill)
                 .into(),
         )
+    }
+
+    /// `words` and what the keys for hidden files do about it.
+    fn hidden_note(&self, words: &str, does: &str) -> String {
+        match self.bindings.hint(Command::ToggleHidden) {
+            Some(keys) => format!("{words} ({keys} {does})"),
+            None => words.to_owned(),
+        }
     }
 
     pub(super) fn list_header<'a>(&'a self, tab: &'a Tab) -> Element<'a, Message> {
@@ -558,7 +577,9 @@ impl App {
             Mode::List => (view.list_zoom, LIST_ICONS.len() - 1),
         };
         let zoom_button = |icon, label, possible: bool, steps| {
-            let message = possible.then_some(Message::Command(Command::Zoom(steps)));
+            let command = Command::Zoom(steps);
+            let message = possible.then_some(Message::Command(command));
+            let label = self.bindings.label(label, command);
             widget::small_icon_button(icon, label, palette, message)
         };
         let mut bar = row![
@@ -576,13 +597,13 @@ impl App {
         }
         bar.push(widget::small_icon_toggle(
             Icon::Shown,
-            "Hidden files (Ctrl+H)",
+            self.bindings.label("Hidden files", Command::ToggleHidden),
             palette,
             self.settings.show_hidden,
             Some(Message::Command(Command::ToggleHidden)),
         ))
-        .push(zoom_button(Icon::Minus, "Smaller (Ctrl+−)", zoom > 0, -1))
-        .push(zoom_button(Icon::Plus, "Larger (Ctrl++)", zoom < most, 1))
+        .push(zoom_button(Icon::Minus, "Smaller", zoom > 0, -1))
+        .push(zoom_button(Icon::Plus, "Larger", zoom < most, 1))
         .padding([3.0, space::M])
         .into()
     }

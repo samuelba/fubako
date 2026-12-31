@@ -52,7 +52,7 @@ pub fn floating(palette: Palette) -> impl Fn(&iced::Theme) -> container::Style {
 /// A square button with an icon, highlighted while `active`.
 pub fn icon_button<'a, Message: Clone + 'a>(
     icon: Icon,
-    label: &'a str,
+    label: impl text::IntoFragment<'a>,
     palette: Palette,
     active: bool,
     on_press: Option<Message>,
@@ -63,7 +63,7 @@ pub fn icon_button<'a, Message: Clone + 'a>(
 /// A small square button with an icon, for a status bar.
 pub fn small_icon_button<'a, Message: Clone + 'a>(
     icon: Icon,
-    label: &'a str,
+    label: impl text::IntoFragment<'a>,
     palette: Palette,
     on_press: Option<Message>,
 ) -> Element<'a, Message> {
@@ -73,7 +73,7 @@ pub fn small_icon_button<'a, Message: Clone + 'a>(
 /// A small square button with an icon, highlighted while `active`.
 pub fn small_icon_toggle<'a, Message: Clone + 'a>(
     icon: Icon,
-    label: &'a str,
+    label: impl text::IntoFragment<'a>,
     palette: Palette,
     active: bool,
     on_press: Option<Message>,
@@ -83,7 +83,7 @@ pub fn small_icon_toggle<'a, Message: Clone + 'a>(
 
 fn square_button<'a, Message: Clone + 'a>(
     icon: Icon,
-    label: &'a str,
+    label: impl text::IntoFragment<'a>,
     palette: Palette,
     active: bool,
     on_press: Option<Message>,
@@ -136,7 +136,7 @@ pub fn ghost(
 
 /// A labeled button for the choice most will take.
 pub fn accent_button<'a, Message: Clone + 'a>(
-    label: impl iced::widget::text::IntoFragment<'a>,
+    label: impl text::IntoFragment<'a>,
     palette: Palette,
     on_press: Message,
 ) -> Element<'a, Message> {
@@ -154,7 +154,7 @@ pub fn danger_button<'a, Message: Clone + 'a>(
 }
 
 fn filled_button<'a, Message: Clone + 'a>(
-    label: impl iced::widget::text::IntoFragment<'a>,
+    label: impl text::IntoFragment<'a>,
     fill: Color,
     on_fill: Color,
     on_press: Message,
@@ -182,7 +182,7 @@ fn filled_button<'a, Message: Clone + 'a>(
 
 /// A labeled button for a choice beside the main one, if it is possible now.
 pub fn secondary_button<'a, Message: Clone + 'a>(
-    label: impl iced::widget::text::IntoFragment<'a>,
+    label: impl text::IntoFragment<'a>,
     palette: Palette,
     on_press: impl Into<Option<Message>>,
 ) -> Element<'a, Message> {
@@ -306,7 +306,7 @@ pub fn divider<'a, Message: 'a>(palette: Palette) -> Element<'a, Message> {
 /// Shows `label` above `content` while the pointer rests on it.
 pub fn hint<'a, Message: 'a>(
     content: Element<'a, Message>,
-    label: &'a str,
+    label: impl text::IntoFragment<'a>,
     palette: Palette,
 ) -> Element<'a, Message> {
     tooltip(

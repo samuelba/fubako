@@ -13,6 +13,8 @@ use iced::keyboard::Key;
 use iced::keyboard::key::Named;
 
 use super::Message;
+use super::keys::Command;
+use super::keys::bindings::Bindings;
 use super::programs::Program;
 
 /// How long the pointer may cross other entries on its way into a submenu.
@@ -31,10 +33,12 @@ pub enum Item {
 pub struct Entry {
     pub icon: Option<Icon>,
     /// The program it is about, whose icon it has instead.
-    pub program: Option<Program>,
+    pub program: Option<Box<Program>>,
     pub label: String,
-    /// The shortcut that does the same.
-    pub keys: &'static str,
+    /// The command it stands for, if it is one.
+    pub command: Option<Command>,
+    /// What stands beside the label: the keys that do the same.
+    pub keys: String,
     pub does: Does,
 }
 
@@ -47,6 +51,21 @@ pub enum Does {
 }
 
 impl Item {
+    /// With the keys of the command it stands for, also in its submenu.
+    pub fn with_keys(self, bindings: &Bindings) -> Self {
+        let Self::Entry(mut entry) = self else {
+            return self;
+        };
+        if let Some(keys) = entry.command.and_then(|command| bindings.hint(command)) {
+            entry.keys = keys;
+        }
+        if let Does::Open(items) = entry.does {
+            let items = items.into_iter().map(|item| item.with_keys(bindings));
+            entry.does = Does::Open(items.collect());
+        }
+        Self::Entry(entry)
+    }
+
     fn entry(&self) -> Option<&Entry> {
         match self {
             Self::Entry(entry) => Some(entry),

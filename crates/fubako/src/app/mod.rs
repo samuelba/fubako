@@ -83,6 +83,7 @@ use dragging::{Dragging, Zone};
 use glance::Glance;
 use jobs::Job;
 use keys::Command;
+use keys::bindings::Bindings;
 use menu::Menu;
 use prompt::Prompt;
 use tab::{Tab, Way};
@@ -347,6 +348,7 @@ enum Asking {
 
 pub struct App {
     settings: Settings,
+    bindings: Bindings,
     views: Views,
     system_scheme: Option<Scheme>,
     palette: Palette,
@@ -456,8 +458,10 @@ impl App {
             .location()
             .unwrap_or_else(|| Location::local("/"));
         let palette = Palette::DARK;
+        let settings = Settings::load();
         let mut app = Self {
-            settings: Settings::load(),
+            bindings: Bindings::new(&settings.shortcuts),
+            settings,
             views: Views::load(),
             system_scheme: None,
             palette,

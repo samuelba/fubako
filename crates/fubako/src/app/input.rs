@@ -17,6 +17,10 @@ impl App {
     ) -> Task<Message> {
         use keyboard::key::Named;
         if self.is_blocked() {
+            if self.takes_keys(key) {
+                self.take_keys(key, physical, modifiers);
+                return Task::none();
+            }
             if *key == keyboard::Key::Named(Named::Tab) {
                 return dialogs::next_field(modifiers.shift());
             }
@@ -46,17 +50,20 @@ impl App {
             shorter.pop();
             return self.type_name(shorter);
         }
-        if let Some(command) = keys::command(key, physical, modifiers) {
+        let text = keys::typed(text, modifiers);
+        // A name can have a space in it, whatever that does otherwise.
+        let types = self.typed.is_some() && text.is_some();
+        if !types && let Some(command) = self.bindings.pressed(key, physical, modifiers) {
             return self.command(command);
         }
-        let Some(text) = keys::typed(text, modifiers) else {
+        let Some(text) = text else {
             return Task::none();
         };
         match (&self.typed, text) {
             // No name starts like this, so it is a path.
             (None, "/") => self.edit_path(Some("/".to_owned())),
             (None, "~") => self.edit_path(Some("~/".to_owned())),
-            (None, " ") => self.command(Command::TogglePreview),
+            (None, " ") => Task::none(),
             (typed, _) => {
                 let before = typed.as_ref().map_or("", |typed| typed.text.as_str());
                 self.type_name(format!("{before}{text}"))

@@ -18,7 +18,8 @@ fn item(label: &str, does: Does) -> Item {
         icon: Some(Icon::File),
         program: None,
         label: label.to_owned(),
-        keys: "",
+        command: None,
+        keys: String::new(),
         does,
     })
 }

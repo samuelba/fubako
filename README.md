@@ -100,6 +100,9 @@ bookmarks to put them in another order. Copy, cut and drag files to and from oth
 
 ### Keys
 
+These are the usual ones. You can give a command other keys, or several, in the settings under
+**Shortcuts**, also the commands that have none here.
+
 | Key | Does |
 |---|---|
 | Ctrl+L, `/`, `~` | Type a path |

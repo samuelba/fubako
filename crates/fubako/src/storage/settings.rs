@@ -1,5 +1,6 @@
 //! What the user chose, kept in `~/.config/fubako/settings.ron`.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use fubako_archive::{Codec, New};
@@ -40,6 +41,8 @@ pub struct Settings {
     pub packing: Packing,
     /// The user's own entries in the context menu.
     pub actions: Vec<Action>,
+    /// The keys of the commands that do not have the usual ones, by their names.
+    pub shortcuts: BTreeMap<String, Vec<String>>,
     /// The addresses of the servers used last, without passwords.
     pub servers: Vec<String>,
     /// Looks for a newer Fubako every day.
@@ -66,6 +69,7 @@ impl Default for Settings {
             terminal: Terminal::default(),
             packing: Packing::default(),
             actions: Vec::new(),
+            shortcuts: BTreeMap::new(),
             servers: Vec::new(),
             daily_look: true,
             skipped: None,
@@ -278,6 +282,7 @@ mod tests {
                 shown_for: For::Files,
                 endings: vec!["png".to_owned()],
             }],
+            shortcuts: BTreeMap::from([("reload".to_owned(), vec!["Ctrl+Shift+R".to_owned()])]),
             ..Settings::default()
         };
         let text = ron::ser::to_string(&settings).unwrap();

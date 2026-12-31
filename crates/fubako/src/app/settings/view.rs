@@ -1,5 +1,6 @@
 //! How the settings are laid out.
 
+use std::borrow::Cow;
 use std::sync::LazyLock;
 
 use fubako_ui::icon::Icon;
@@ -10,6 +11,7 @@ use iced::widget::{
 use iced::{Alignment, Color, Element, Length};
 
 use super::{Draft, Edit, Panel, Section, Standing, command_field, name_field, objection};
+use crate::app::keys::Command;
 use crate::app::release::Step;
 use crate::app::{App, Message, style};
 use crate::desktop::terminal::Terminal;
@@ -20,9 +22,10 @@ const NAVIGATION: f32 = 150.0;
 const HEIGHT: f32 = 380.0;
 
 impl Section {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::Appearance,
         Self::Files,
+        Self::Shortcuts,
         Self::Terminal,
         Self::Actions,
         Self::Desktop,
@@ -33,6 +36,7 @@ impl Section {
         match self {
             Self::Appearance => "Appearance",
             Self::Files => "Files",
+            Self::Shortcuts => "Shortcuts",
             Self::Terminal => "Terminal",
             Self::Actions => "Context Menu",
             Self::Desktop => "Default App",
@@ -44,6 +48,7 @@ impl Section {
         match self {
             Self::Appearance => Icon::Light,
             Self::Files => Icon::Folder,
+            Self::Shortcuts => Icon::Keyboard,
             Self::Terminal => Icon::Terminal,
             Self::Actions => Icon::List,
             Self::Desktop => Icon::Desktop,
@@ -63,13 +68,14 @@ fn logo() -> svg::Handle {
 
 /// What the parts of a section are drawn with.
 #[derive(Clone, Copy)]
-struct Look<F> {
-    palette: Palette,
-    send: F,
+pub(super) struct Look<F> {
+    pub palette: Palette,
+    pub send: F,
 }
 
 impl<F: Fn(Edit) -> Message + Copy + 'static> Look<F> {
-    fn words<'a>(self, title: &'a str, words: &'a str) -> Column<'a, Message> {
+    pub fn words<'a>(self, title: &'a str, words: impl Into<Cow<'a, str>>) -> Column<'a, Message> {
+        let words = words.into();
         let mut heading = column![text(title).size(14)].spacing(2);
         if !words.is_empty() {
             heading = heading.push(text(words).size(12).color(self.palette.muted));
@@ -100,7 +106,7 @@ impl<F: Fn(Edit) -> Message + Copy + 'static> Look<F> {
     fn choice<'a, T: Copy + PartialEq>(
         self,
         title: &'a str,
-        words: &'a str,
+        words: impl Into<Cow<'a, str>>,
         options: &[(&'a str, T)],
         chosen: T,
         edit: fn(T) -> Edit,
@@ -131,7 +137,7 @@ impl<F: Fn(Edit) -> Message + Copy + 'static> Look<F> {
             .width(Length::Fill)
     }
 
-    fn error<'a>(self, error: &str) -> Element<'a, Message> {
+    pub fn error<'a>(self, error: &str) -> Element<'a, Message> {
         let color = widget::distinct(self.palette.danger, error);
         text(error.to_owned()).size(12).color(color).into()
     }
@@ -198,6 +204,7 @@ impl App {
         let content = match panel.section {
             Section::Appearance => self.appearance_settings(look),
             Section::Files => self.file_settings(look),
+            Section::Shortcuts => self.shortcut_settings(panel, look),
             Section::Terminal => self.terminal_settings(panel, look),
             Section::Actions => match &panel.draft {
                 Some(draft) => action_settings(draft, look),
@@ -267,10 +274,14 @@ impl App {
             ("Show only matches", Typing::Filter),
             ("Go to the first match", Typing::Jump),
         ];
+        let mut words = "Only in the folder that is shown.".to_owned();
+        if let Some(keys) = self.bindings.hint(Command::Search) {
+            words = format!("{words} {keys} searches below it.");
+        }
         column![
             look.choice(
                 "Typing in a folder",
-                "Only in the folder that is shown. Ctrl+F searches below it.",
+                words,
                 &typing,
                 settings.typing,
                 Edit::Typing
@@ -366,8 +377,10 @@ impl App {
             || text(hint).size(12).color(palette.muted).into(),
             |wrong| look.error(&wrong),
         );
+        let keys = self.bindings.hint(Command::Terminal);
+        let also = keys.map_or_else(String::new, |keys| format!("Also by {keys}."));
         column![
-            look.words("Open in Terminal opens", "Also by F4."),
+            look.words("Open in Terminal opens", also),
             Column::with_children(options).spacing(2),
             column![field, hint].spacing(space::XS),
         ]

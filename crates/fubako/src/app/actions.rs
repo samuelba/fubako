@@ -45,8 +45,9 @@ impl App {
                 if let Some(menu) = &mut self.menu {
                     match offer {
                         Offer::Programs(programs, files) => {
-                            let items = contents::programs(&programs, &files);
-                            menu.fill(contents::OPEN_WITH, items);
+                            let items = contents::programs(&programs, &files).into_iter();
+                            let items = items.map(|item| item.with_keys(&self.bindings));
+                            menu.fill(contents::OPEN_WITH, items.collect());
                         }
                         Offer::Templates(templates) => {
                             menu.fill(contents::NEW_FILE, contents::new_files(&templates));
@@ -244,8 +245,10 @@ impl App {
         self.menus += 1;
     }
 
-    /// Those of the entries that this window can do.
+    /// Those of the entries that this window can do, with their keys.
     fn possible(&self, items: Vec<Item>) -> Vec<Item> {
+        let items = items.into_iter();
+        let items = items.map(|item| item.with_keys(&self.bindings)).collect();
         if self.choosing.is_some() {
             contents::without_panes(items)
         } else {
@@ -261,11 +264,19 @@ impl App {
     pub(super) fn act(&mut self, command: Command) -> Task<Message> {
         let here = self.tab().location().clone();
         match command {
+            // Files in the trash have to be restored first.
+            Command::OpenWith
+            | Command::Duplicate
+            | Command::Compress
+            | Command::ExtractHere
+            | Command::ExtractTo
+                if here.is_trash() => {}
+            Command::Duplicate | Command::Compress if self.has_pointers() => {}
             Command::OpenWith => return self.ask_program(),
             Command::CopyPath => return self.copy_paths(&self.meant()),
             Command::Duplicate => {
                 let files = self.selected_files();
-                if !files.is_empty() && !here.is_trash() {
+                if !files.is_empty() {
                     return self.start(Request::Duplicate(files), Purpose::Plain);
                 }
             }
@@ -336,6 +347,12 @@ impl App {
         let looks = properties.look();
         let number = self.show_prompt(Prompt::Properties(Box::new(properties)));
         looks.map(move |event| Message::Prompt(number, event))
+    }
+
+    /// Whether some of the selected files only point to others, as recent ones do.
+    pub(super) fn has_pointers(&self) -> bool {
+        let selection = self.tab().folder.selection();
+        selection.iter().any(|file| file.target.is_some())
     }
 
     /// The selected files if all of them are archives.

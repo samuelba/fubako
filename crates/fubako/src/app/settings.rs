@@ -1,5 +1,6 @@
 //! The settings, in a dialog over the window. What is chosen counts at once.
 
+mod shortcuts;
 mod view;
 
 use std::path::{Path, PathBuf};
@@ -20,6 +21,7 @@ use crate::work;
 pub enum Section {
     Appearance,
     Files,
+    Shortcuts,
     Terminal,
     Actions,
     Desktop,
@@ -36,6 +38,7 @@ pub enum Edit {
     Hidden(bool),
     Thumbnails(bool),
     Sync(bool),
+    Shortcut(shortcuts::Edit),
     Terminal(Terminal),
     /// The user's own command for a terminal, as typed so far.
     Command(String),
@@ -141,6 +144,7 @@ pub struct Panel {
     terminals: Vec<Known>,
     command: String,
     draft: Option<Draft>,
+    recording: Option<shortcuts::Recording>,
     /// `None` until it is known.
     standing: Option<Standing>,
     /// It is being changed.
@@ -159,6 +163,7 @@ impl Panel {
                 _ => String::new(),
             },
             draft: None,
+            recording: None,
             standing: None,
             busy,
             error: None,
@@ -170,9 +175,9 @@ impl Panel {
         self.draft.is_some()
     }
 
-    /// Leaves the action that is being changed as it was, if there is one.
+    /// Leaves the action or the keys that are being changed as they were, if there are any.
     pub fn stop_editing(&mut self) -> bool {
-        self.draft.take().is_some()
+        self.draft.take().is_some() || self.recording.take().is_some()
     }
 }
 
@@ -208,6 +213,7 @@ fn standing() -> Option<Standing> {
 impl App {
     pub(super) fn show_settings(&mut self, section: Section) -> Task<Message> {
         self.settings.refresh();
+        self.rebind();
         self.restyle();
         let busy = self.changing_desktop;
         let panel = Panel::new(section, &self.settings, busy);
@@ -252,6 +258,7 @@ impl App {
             }
             Edit::Thumbnails(on) => self.settings.change(|it| it.thumbnails = on),
             Edit::Sync(on) => self.settings.change(|it| it.sync = on),
+            Edit::Shortcut(edit) => self.change_shortcut(edit),
             Edit::Terminal(terminal) => {
                 let own = matches!(terminal, Terminal::Custom(_));
                 if own && self.panel().is_none_or(|it| !it.command_works()) {
@@ -388,6 +395,7 @@ impl Panel {
             (Edit::Show(section), _) => {
                 self.section = section;
                 self.draft = None;
+                self.recording = None;
             }
             (Edit::Command(line), _) => self.command = line,
             (Edit::Stands(standing, error), _) => {
@@ -406,15 +414,21 @@ impl Panel {
 }
 
 #[cfg(test)]
-pub fn sections() -> [(Section, &'static str); 6] {
+pub fn sections() -> [(Section, &'static str); 7] {
     [
         (Section::Appearance, "appearance"),
         (Section::Files, "files"),
+        (Section::Shortcuts, "shortcuts"),
         (Section::Terminal, "terminal"),
         (Section::Actions, "actions"),
         (Section::Desktop, "desktop"),
         (Section::About, "about"),
     ]
+}
+
+#[cfg(test)]
+pub fn record(command: super::keys::Command) -> Edit {
+    Edit::Shortcut(shortcuts::Edit::Record(command))
 }
 
 #[cfg(test)]

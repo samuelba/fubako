@@ -78,7 +78,8 @@ fn entry(icon: Icon, label: &str, does: Does) -> Entry {
         icon: Some(icon),
         program: None,
         label: label.to_owned(),
-        keys: "",
+        command: None,
+        keys: String::new(),
         does,
     }
 }
@@ -87,9 +88,9 @@ fn sends(icon: Icon, label: &str, message: Message) -> Entry {
     entry(icon, label, Does::Send(Box::new(message)))
 }
 
-fn command(icon: Icon, label: &str, keys: &'static str, command: Command) -> Entry {
+fn command(icon: Icon, label: &str, command: Command) -> Entry {
     Entry {
-        keys,
+        command: Some(command),
         ..sends(icon, label, Message::Command(command))
     }
 }
@@ -126,7 +127,7 @@ fn bookmark(facts: &Facts<'_>, location: &Location) -> Option<Entry> {
 
 fn as_root(facts: &Facts<'_>) -> Option<Entry> {
     match facts.root {
-        Root::Possible => Some(command(Icon::Shield, "Open as Root", "", Command::AsRoot)),
+        Root::Possible => Some(command(Icon::Shield, "Open as Root", Command::AsRoot)),
         Root::Missing => {
             let label = "Open as Root (needs gvfs-admin)";
             Some(entry(Icon::Shield, label, Does::Nothing))
@@ -137,7 +138,7 @@ fn as_root(facts: &Facts<'_>) -> Option<Entry> {
 
 fn terminal(folder: &Location) -> Entry {
     let reachable = folder.reachable_path().is_some();
-    command(Icon::Terminal, "Open in Terminal", "F4", Command::Terminal).when(reachable)
+    command(Icon::Terminal, "Open in Terminal", Command::Terminal).when(reachable)
 }
 
 fn actions(facts: &Facts<'_>, fits: impl Fn(&Action) -> bool) -> Vec<Option<Entry>> {
@@ -194,57 +195,46 @@ pub fn for_files(files: &[&File], facts: &Facts<'_>) -> Vec<Item> {
             folder.and_then(|_| as_root(facts)),
         ])
         .with([
-            has(!listed, command(Icon::Cut, "Cut", "Ctrl+X", Command::Cut)),
-            Some(command(Icon::Copy, "Copy", "Ctrl+C", Command::Copy)),
+            has(!listed, command(Icon::Cut, "Cut", Command::Cut)),
+            Some(command(Icon::Copy, "Copy", Command::Copy)),
             into.map(|into| {
                 let paste = Message::PasteInto(into);
                 sends(Icon::Paste, "Paste into Folder", paste).when(facts.can_paste)
             }),
-            Some(command(
-                Icon::Text,
-                "Copy Path",
-                "Ctrl+Shift+C",
-                Command::CopyPath,
-            )),
+            Some(command(Icon::Text, "Copy Path", Command::CopyPath)),
         ])
         .with([
             facts.across.map(|can| {
-                let command = command(Icon::Copy, "Copy to Other Pane", "", Command::CopyAcross);
+                let command = command(Icon::Copy, "Copy to Other Pane", Command::CopyAcross);
                 command.when(can)
             }),
             facts.across.filter(|_| !listed).map(|can| {
-                let command = command(Icon::Right, "Move to Other Pane", "", Command::MoveAcross);
+                let command = command(Icon::Right, "Move to Other Pane", Command::MoveAcross);
                 command.when(can)
             }),
         ])
         .with([
+            has(!listed, command(Icon::Edit, "Rename…", Command::Rename)),
             has(
                 !listed,
-                command(Icon::Edit, "Rename…", "F2", Command::Rename),
+                command(Icon::Copy, "Duplicate", Command::Duplicate).bare(),
             ),
-            has(
-                !listed,
-                command(Icon::Copy, "Duplicate", "", Command::Duplicate).bare(),
-            ),
-            has(
-                !listed,
-                command(Icon::Link, "Make Link", "Ctrl+M", Command::MakeLink),
-            ),
+            has(!listed, command(Icon::Link, "Make Link", Command::MakeLink)),
         ])
         .with([
             has(
                 archives,
-                command(Icon::Extract, "Extract Here", "", Command::ExtractHere).when(reachable),
+                command(Icon::Extract, "Extract Here", Command::ExtractHere).when(reachable),
             ),
             has(
                 archives,
-                command(Icon::Extract, "Extract To…", "", Command::ExtractTo)
+                command(Icon::Extract, "Extract To…", Command::ExtractTo)
                     .bare()
                     .when(reachable),
             ),
             has(
                 !listed,
-                command(Icon::Archive, "Compress…", "", Command::Compress).when(reachable),
+                command(Icon::Archive, "Compress…", Command::Compress).when(reachable),
             ),
         ])
         .with(actions(facts, |action| action.fits(files)))
@@ -253,14 +243,9 @@ pub fn for_files(files: &[&File], facts: &Facts<'_>) -> Vec<Item> {
             folder.and_then(|folder| bookmark(facts, folder.destination())),
             has(
                 !listed,
-                command(Icon::Trash, "Move to Trash", "Del", Command::Trash),
+                command(Icon::Trash, "Move to Trash", Command::Trash),
             ),
-            Some(command(
-                Icon::Info,
-                "Properties",
-                "Alt+Enter",
-                Command::Properties,
-            )),
+            Some(command(Icon::Info, "Properties", Command::Properties)),
         ])
         .0
 }
@@ -274,13 +259,8 @@ fn opening(files: &[&File], listed: bool) -> [Option<Entry>; 6] {
     let folder = only.filter(|file| file.is_folder());
     let all_folders = files.iter().all(|file| file.is_folder());
     [
-        Some(command(Icon::FolderOpen, "Open", "Enter", Command::Open)),
-        all_folders.then_some(command(
-            Icon::Plus,
-            "Open in New Tab",
-            "Ctrl+Enter",
-            Command::OpenInTab,
-        )),
+        Some(command(Icon::FolderOpen, "Open", Command::Open)),
+        all_folders.then_some(command(Icon::Plus, "Open in New Tab", Command::OpenInTab)),
         folder.map(|folder| {
             let message = Message::OpenAcross(folder.destination().clone());
             sends(Icon::DualPane, "Open in Other Pane", message)
@@ -301,24 +281,19 @@ fn in_trash(files: &[&File]) -> Vec<Item> {
     let known = files.iter().all(|file| file.trashed.is_some());
     Groups::default()
         .with([Some(
-            command(Icon::Undo, "Restore", "", Command::Restore).when(known),
+            command(Icon::Undo, "Restore", Command::Restore).when(known),
         )])
         .with([
-            Some(command(Icon::Cut, "Cut", "Ctrl+X", Command::Cut)),
-            Some(command(Icon::Copy, "Copy", "Ctrl+C", Command::Copy)),
+            Some(command(Icon::Cut, "Cut", Command::Cut)),
+            Some(command(Icon::Copy, "Copy", Command::Copy)),
         ])
         .with([Some(command(
             Icon::Trash,
             "Delete…",
-            "Del",
-            Command::Delete,
+            // Files that are in the trash already go for good by it.
+            Command::Trash,
         ))])
-        .with([Some(command(
-            Icon::Info,
-            "Properties",
-            "Alt+Enter",
-            Command::Properties,
-        ))])
+        .with([Some(command(Icon::Info, "Properties", Command::Properties))])
         .0
 }
 
@@ -346,12 +321,7 @@ pub fn for_folder(facts: &Facts<'_>, is_empty: bool) -> Vec<Item> {
         .with([
             has(
                 takes,
-                command(
-                    Icon::NewFolder,
-                    "New Folder",
-                    "Ctrl+Shift+N",
-                    Command::NewFolder,
-                ),
+                command(Icon::NewFolder, "New Folder", Command::NewFolder),
             ),
             has(
                 takes,
@@ -359,17 +329,17 @@ pub fn for_folder(facts: &Facts<'_>, is_empty: bool) -> Vec<Item> {
             ),
             has_files(
                 trash,
-                command(Icon::Trash, "Empty Trash…", "", Command::EmptyTrash),
+                command(Icon::Trash, "Empty Trash…", Command::EmptyTrash),
             ),
         ])
         .with([
             has(
                 !listing && !facts.results,
-                command(Icon::Paste, "Paste", "Ctrl+V", Command::Paste).when(facts.can_paste),
+                command(Icon::Paste, "Paste", Command::Paste).when(facts.can_paste),
             ),
             has_files(
                 true,
-                command(Icon::Ok, "Select All", "Ctrl+A", Command::SelectAll).bare(),
+                command(Icon::Ok, "Select All", Command::SelectAll).bare(),
             ),
         ])
         .with([
@@ -390,10 +360,7 @@ pub fn for_folder(facts: &Facts<'_>, is_empty: bool) -> Vec<Item> {
         .with([facts.synced.map(|synced| syncing(synced, facts.sync_page))])
         .with([
             real.then(|| bookmark(facts, facts.here)).flatten(),
-            has(
-                real,
-                command(Icon::Info, "Properties", "Alt+Enter", Command::Properties),
-            ),
+            has(real, command(Icon::Info, "Properties", Command::Properties)),
         ])
         .0
 }
@@ -426,26 +393,26 @@ fn syncing(Synced { folder, spot }: Synced<'_>, has_page: bool) -> Entry {
 }
 
 fn views(facts: &Facts<'_>) -> Vec<Item> {
-    let mode = |icon, label, keys, mode| {
-        command(icon, label, keys, Command::Show(mode)).checked(facts.view.mode == mode)
+    let mode = |icon, label, mode| {
+        command(icon, label, Command::Show(mode)).checked(facts.view.mode == mode)
     };
     Groups::default()
         .with([
-            Some(mode(Icon::Grid, "Icons", "Ctrl+1", Mode::Grid)),
-            Some(mode(Icon::List, "List", "Ctrl+2", Mode::List)),
+            Some(mode(Icon::Grid, "Icons", Mode::Grid)),
+            Some(mode(Icon::List, "List", Mode::List)),
         ])
         .with([
-            Some(command(Icon::Zoom, "Larger", "Ctrl++", Command::Zoom(1)).bare()),
-            Some(command(Icon::Zoom, "Smaller", "Ctrl+−", Command::Zoom(-1)).bare()),
-            Some(command(Icon::Zoom, "Usual Size", "Ctrl+0", Command::ZoomReset).bare()),
+            Some(command(Icon::Zoom, "Larger", Command::Zoom(1)).bare()),
+            Some(command(Icon::Zoom, "Smaller", Command::Zoom(-1)).bare()),
+            Some(command(Icon::Zoom, "Usual Size", Command::ZoomReset).bare()),
         ])
         .with([
             Some(
-                command(Icon::Shown, "Hidden Files", "Ctrl+H", Command::ToggleHidden)
+                command(Icon::Shown, "Hidden Files", Command::ToggleHidden)
                     .checked(facts.show_hidden),
             ),
             Some(
-                command(Icon::Shown, "Second Pane", "F3", Command::TogglePanes)
+                command(Icon::Shown, "Second Pane", Command::TogglePanes)
                     .checked(facts.across.is_some()),
             ),
         ])
@@ -458,8 +425,8 @@ fn orders(sort: Sort) -> Vec<Item> {
         let entry = sends(Icon::Done, label, Message::SortBy(by)).checked(chosen);
         // Choosing it again turns it round.
         let keys = match (chosen, sort.reversed) {
-            (true, true) => "reversed",
-            _ => "",
+            (true, true) => "reversed".to_owned(),
+            _ => String::new(),
         };
         Some(Entry { keys, ..entry })
     };
@@ -483,11 +450,11 @@ pub fn programs(programs: &[Program], files: &[Location]) -> Vec<Item> {
     let open = |program: &Program| {
         let message = Message::OpenIn(program.id.clone(), program.name.clone(), files.to_vec());
         Some(Entry {
-            program: Some(program.clone()),
+            program: Some(Box::new(program.clone())),
             ..sends(Icon::Package, &program.name, message)
         })
     };
-    let other = command(Icon::More, "Other Program…", "", Command::OpenWith).bare();
+    let other = command(Icon::More, "Other Program…", Command::OpenWith).bare();
     Groups::default()
         .with(programs.iter().take(MOST_PROGRAMS).map(open))
         .with([Some(other)])
@@ -555,7 +522,7 @@ pub fn for_step(folder: &Location, facts: &Facts<'_>) -> Vec<Item> {
         .with([
             folder
                 .is_trash()
-                .then(|| command(Icon::Trash, "Empty Trash…", "", Command::EmptyTrash)),
+                .then(|| command(Icon::Trash, "Empty Trash…", Command::EmptyTrash)),
             real.then(|| bookmark(facts, folder)).flatten(),
             real.then(|| at(Icon::Info, "Properties", Command::Properties)),
         ])
@@ -569,7 +536,7 @@ pub fn for_place(place: &Location, is_bookmark: bool, device: Option<&Device>) -
         .with([
             place
                 .is_trash()
-                .then(|| command(Icon::Trash, "Empty Trash…", "", Command::EmptyTrash)),
+                .then(|| command(Icon::Trash, "Empty Trash…", Command::EmptyTrash)),
             (is_bookmark && Place::of(place).is_none()).then(|| {
                 let remove = Message::Bookmark(place.clone());
                 sends(Icon::Bookmark, "Remove Bookmark", remove)

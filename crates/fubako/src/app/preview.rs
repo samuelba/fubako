@@ -193,6 +193,13 @@ async fn pictures_take_the_place_of_icons() {
     render(&app, "pictures-list");
 }
 
+fn press(app: &mut App, letter: &str, modifiers: iced::keyboard::Modifiers) {
+    use iced::keyboard::{Key, key};
+    let physical = key::Physical::Unidentified(key::NativeCode::Unidentified);
+    let key = Key::Character(letter.into());
+    let _ = app.update(Message::Key(key, physical, modifiers, None));
+}
+
 fn render(app: &App, name: &str) {
     render_at(app, name, WINDOW);
 }
@@ -787,6 +794,11 @@ async fn settings_and_the_notice_of_a_release_draw() {
             let _ = app.update(Message::Prompt(app.prompts, prompt::Event::Setting(edit)));
         }
         render(&app, &format!("settings-action-{scheme}"));
+        let _ = app.show_settings(super::settings::Section::Shortcuts);
+        let record = super::settings::record(Command::Up);
+        let _ = app.update(Message::Prompt(app.prompts, prompt::Event::Setting(record)));
+        press(&mut app, "t", iced::keyboard::Modifiers::CTRL);
+        render(&app, &format!("settings-keys-{scheme}"));
         app.prompt = None;
         app.release.stage = Stage::Installed(Version::new(0, 2, 0));
         render_at(&app, &format!("release-small-{scheme}"), super::MIN_SIZE);

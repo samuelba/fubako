@@ -141,7 +141,9 @@ impl App {
 
     pub(super) fn send_across(&mut self, moving: bool) -> Task<Message> {
         let files = self.selected_files();
-        let Some(into) = self.across().filter(|_| !files.is_empty()) else {
+        // What only points to a file elsewhere cannot be moved.
+        let stays = files.is_empty() || (moving && self.has_pointers());
+        let Some(into) = self.across().filter(|_| !stays) else {
             return Task::none();
         };
         let request = if moving {
@@ -226,7 +228,7 @@ impl App {
                 .wrapping(text::Wrapping::None);
             let close = widget::small_icon_button(
                 Icon::Close,
-                "Close (Ctrl+W)",
+                self.bindings.label("Close", Command::CloseTab),
                 palette,
                 Some(Message::CloseTab(tab.id)),
             );
@@ -257,7 +259,8 @@ impl App {
         });
         let open = Message::Command(Command::NewTab);
         let open = Message::InPane(shown.id, Box::new(open));
-        let new = widget::small_icon_button(Icon::Plus, "New tab (Ctrl+T)", palette, Some(open));
+        let label = self.bindings.label("New tab", Command::NewTab);
+        let new = widget::small_icon_button(Icon::Plus, label, palette, Some(open));
         let strip = Row::with_children(tabs)
             .push(new)
             .spacing(space::XS)
