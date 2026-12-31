@@ -10,15 +10,17 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gio::prelude::*;
-use rustix::fs::OFlags;
+use rustix::fs::{Access, OFlags, access};
 
 use crate::entry::{Link, Trashed};
 use crate::fold::fold;
-use crate::{Entry, Error, Kind, Location, Result};
+use crate::{Entry, Error, Guard, Kind, Location, Result};
 
 const FOLDER_TYPE: &str = "inode/directory";
 const ATTRIBUTES: &str = "standard::*,time::modified,time::modified-usec,unix::mode,\
-    trash::orig-path,trash::deletion-date";
+    trash::orig-path,trash::deletion-date,access::can-read,access::can-write";
+const CAN_READ: &str = "access::can-read";
+const CAN_WRITE: &str = "access::can-write";
 
 /// The entries of `folder`, in no particular order. Blocks, and for a remote folder perhaps for
 /// long: `cancellable` ends it from another thread.
@@ -34,12 +36,17 @@ pub fn entry(location: &Location, cancellable: &gio::Cancellable) -> Result<Entr
     match location {
         Location::Local(path) => {
             let name = path.file_name().unwrap_or(OsStr::new("/"));
-            local_entry(
+            let entry = local_entry(
                 location.clone(),
                 name,
                 &HashSet::new(),
                 &mut Types::default(),
-            )
+            );
+            let mut entry = [entry?];
+            let above = path.parent();
+            compare(&mut entry, || above.is_some_and(can_write));
+            let [entry] = entry;
+            Ok(entry)
         }
         Location::Remote(uri) => {
             let info = location
@@ -93,13 +100,47 @@ fn list_local(folder: &Path, cancellable: &gio::Cancellable) -> Result<Vec<Entry
             Ok(entry) => entries.push(entry),
             // It is gone since the folder was read.
             Err(Error::NotFound) => {}
-            Err(_) => {
+            Err(error) => {
                 let folder = found.file_type().is_ok_and(|kind| kind.is_dir());
-                entries.push(unknown_entry(location, &name, folder, &hidden, &mut types));
+                entries.push(Entry {
+                    guard: (error == Error::Denied).then_some(Guard::Closed),
+                    ..unknown_entry(location, &name, folder, &hidden, &mut types)
+                });
             }
         }
     }
+    compare(&mut entries, || can_write(folder));
     Ok(entries)
+}
+
+/// What keeps the user from a file, or from what a link leads to.
+fn guard_of(path: &Path, is_folder: bool) -> Option<Guard> {
+    let enter = if is_folder {
+        Access::EXEC_OK
+    } else {
+        Access::empty()
+    };
+    let may = |what| access(path, what | enter).is_ok();
+    if may(Access::READ_OK | Access::WRITE_OK) {
+        None
+    } else if may(Access::READ_OK) {
+        Some(Guard::ReadOnly)
+    } else {
+        Some(Guard::Closed)
+    }
+}
+
+fn can_write(folder: &Path) -> bool {
+    access(folder, Access::WRITE_OK).is_ok()
+}
+
+/// Forgets that files can only be read if nothing in their folder can be changed.
+fn compare(entries: &mut [Entry], can_write: impl FnOnce() -> bool) {
+    let read_only = |entry: &&mut Entry| entry.guard == Some(Guard::ReadOnly);
+    let mut read_only = entries.iter_mut().filter(read_only).peekable();
+    if read_only.peek().is_some() && !can_write() {
+        read_only.for_each(|entry| entry.guard = None);
+    }
 }
 
 /// The names a `.hidden` file asks to hide, a line each.
@@ -152,6 +193,7 @@ fn unknown_entry(
         hidden: name.starts_with('.') || hidden.contains(&name),
         link: None,
         mode: None,
+        guard: None,
         target: None,
         trashed: None,
         name,
@@ -192,6 +234,11 @@ fn local_entry(
         hidden: name.starts_with('.') || hidden.contains(&name),
         link,
         mode: Some(metadata.mode() & 0o7777),
+        guard: if metadata.is_symlink() {
+            None
+        } else {
+            guard_of(path, metadata.is_dir())
+        },
         target: None,
         trashed: None,
         name,
@@ -268,7 +315,25 @@ fn list_remote(folder: &Location, cancellable: &gio::Cancellable) -> Result<Vec<
         let location = Location::of_file(&children.child(&info));
         entries.push(remote_entry(location, &info));
     }
+    compare(&mut entries, || {
+        let none = gio::FileQueryInfoFlags::NONE;
+        let info = file.query_info(CAN_WRITE, none, Some(cancellable));
+        info.is_ok_and(|info| info.boolean(CAN_WRITE))
+    });
     Ok(entries)
+}
+
+/// What a server says keeps the user from a file. Root is kept from none, and nothing in the
+/// trash is to be changed.
+fn remote_guard(location: &Location, info: &gio::FileInfo) -> Option<Guard> {
+    let denied = |what| info.has_attribute(what) && !info.boolean(what);
+    if matches!(location.scheme(), "admin" | "trash") {
+        None
+    } else if denied(CAN_READ) {
+        Some(Guard::Closed)
+    } else {
+        denied(CAN_WRITE).then_some(Guard::ReadOnly)
+    }
 }
 
 /// The path in a text where GIO wrote all but plain ASCII as `\xc3`. Asked for as it is, the
@@ -313,6 +378,7 @@ fn remote_entry(location: Location, info: &gio::FileInfo) -> Entry {
         .then(|| info.content_type())
         .flatten();
     Entry {
+        guard: remote_guard(&location, info),
         folded: fold(&name),
         kind,
         content_type: match (kind, content_type) {
@@ -403,6 +469,79 @@ mod tests {
         assert_eq!(&*file.content_type, "text/plain");
         // Root may enter any folder.
         assert!(file.size.is_none() || rustix::process::getuid().is_root());
+    }
+
+    #[test]
+    fn files_kept_from_the_user_are_told_apart() {
+        use std::os::unix::fs::PermissionsExt as _;
+        if rustix::process::getuid().is_root() {
+            return;
+        }
+        let folder = tempfile::tempdir().unwrap();
+        let at = |name: &str| folder.path().join(name);
+        let allow = |path: &Path, mode| {
+            let permissions = std::fs::Permissions::from_mode(mode);
+            std::fs::set_permissions(path, permissions).unwrap();
+        };
+        for (name, mode) in [("own", 0o600), ("read", 0o400), ("closed", 0o000)] {
+            std::fs::write(at(name), "x").unwrap();
+            allow(&at(name), mode);
+            let sub = at(&format!("{name}.d"));
+            std::fs::create_dir(&sub).unwrap();
+            allow(&sub, mode | (mode >> 2 & 0o100));
+        }
+        std::os::unix::fs::symlink("closed", at("link")).unwrap();
+        std::os::unix::fs::symlink("gone", at("broken")).unwrap();
+        let guards = || {
+            let entries = listed(folder.path());
+            for listed in &entries {
+                let alone = entry(&listed.location, &gio::Cancellable::new()).unwrap();
+                assert_eq!(alone.guard, listed.guard, "{}", listed.name);
+            }
+            let names = [
+                "own", "own.d", "read", "read.d", "closed", "closed.d", "link", "broken",
+            ];
+            names.map(|name| named(&entries, name).guard)
+        };
+        let (read_only, closed) = (Some(Guard::ReadOnly), Some(Guard::Closed));
+        let found = guards();
+        allow(folder.path(), 0o500);
+        let in_read_only = guards();
+        allow(folder.path(), 0o700);
+        assert_eq!(
+            found,
+            [
+                None, None, read_only, read_only, closed, closed, closed, None
+            ]
+        );
+        assert_eq!(
+            in_read_only,
+            [None, None, None, None, closed, closed, closed, None],
+            "nothing in there can be changed"
+        );
+        allow(&at("closed.d"), 0o700);
+    }
+
+    #[test]
+    fn servers_tell_what_they_allow() {
+        let guard = |uri: &str, read: Option<bool>, write: Option<bool>| {
+            let info = gio::FileInfo::new();
+            info.set_display_name("a");
+            info.set_file_type(gio::FileType::Regular);
+            for (what, allowed) in [(CAN_READ, read), (CAN_WRITE, write)] {
+                if let Some(allowed) = allowed {
+                    info.set_attribute_boolean(what, allowed);
+                }
+            }
+            remote_entry(Location::from_uri(uri).unwrap(), &info).guard
+        };
+        let nas = "smb://nas/a";
+        assert_eq!(guard(nas, None, None), None, "it does not say");
+        assert_eq!(guard(nas, Some(true), Some(true)), None);
+        assert_eq!(guard(nas, Some(true), Some(false)), Some(Guard::ReadOnly));
+        assert_eq!(guard(nas, Some(false), Some(false)), Some(Guard::Closed));
+        assert_eq!(guard("trash:///a", Some(true), Some(false)), None);
+        assert_eq!(guard("admin:///a", Some(false), Some(false)), None);
     }
 
     #[test]

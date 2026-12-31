@@ -26,6 +26,6 @@ pub mod templates;
 pub mod thumbs;
 pub mod watch;
 
-pub use entry::{Entry, Kind};
+pub use entry::{Entry, Guard, Kind};
 pub use error::{Error, Result};
 pub use location::Location;

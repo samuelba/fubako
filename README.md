@@ -87,6 +87,7 @@ no answer. When there is one, a notice offers
 | **Archives** | Compress to zip, 7z or tar, with a password for the first two. Extract here or to a folder, also RAR, ISO and others if a program for them is installed. |
 | **Network** | Windows shares, SFTP, WebDAV and FTP, with the login kept in the keyring if you like. Drives and phones are in the sidebar. |
 | **Syncthing** | A badge on each file and folder: up to date, syncing, waiting, failed, paused, ignored or only here. The context menu rescans or pauses a folder. It finds the Syncthing of your user by itself. |
+| **Permissions** | A lock marks what you can read but not change among files that are yours to change, and a cross what you cannot even read. |
 | **Terminal** | F4 opens yours in the folder: Dropshade, COSMIC Terminal, Ptyxis, GNOME Terminal, Konsole, Ghostty, Kitty, Alacritty, WezTerm or a command of your own. |
 | **Root** | **Open as Root** opens the folder in a tab with a warning, after asking for the password. The window itself never runs as root. |
 | **Your own entries** | Add programs to the context menu, for certain kinds of files if you wish. They start without a shell, and commands that hand a file name to one, such as `sh -c {file}`, are refused. |

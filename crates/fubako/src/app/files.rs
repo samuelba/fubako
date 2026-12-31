@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use fubako_core::{Entry, Location};
+use fubako_core::{Entry, Guard, Location};
 use fubako_ui::icon::Icon;
 use fubako_ui::widget::mix;
 use fubako_ui::{Palette, radius, space};
@@ -102,7 +102,7 @@ pub struct Files<'a, Message> {
     icon: Icons<'a>,
     /// The picture of a file, in place of its icon.
     thumb: Pictures<'a>,
-    /// What the corner of an icon tells about the file.
+    /// How a file is synced, for a corner of its icon.
     badge: Badges<'a>,
     /// The pixels to a unit of the window.
     scale: f32,
@@ -550,24 +550,43 @@ impl<Message> Files<'_, Message> {
         });
     }
 
-    /// The badge in the lower left corner of an icon.
-    fn draw_badge(&self, renderer: &mut Renderer, scene: &Scene<'_>, position: usize) {
+    /// The badges of an icon: how the file is synced in the lower left corner, and what the user
+    /// may not do with it in the upper right.
+    fn draw_badges(&self, renderer: &mut Renderer, scene: &Scene<'_>, position: usize) {
         let entry = self.folder.entry(position);
-        let Some((badge, color)) = (self.badge)(entry) else {
+        let synced = (self.badge)(entry);
+        if synced.is_none() && entry.guard.is_none() {
             return;
-        };
+        }
         let icon = scene.geometry.icon_place(position) + scene.shift;
         let icon = (self.thumb)(entry).map_or(icon, |thumb| thumb.place(icon, self.scale));
         let side = (icon.width.max(icon.height) * 0.3).clamp(11.0, 26.0);
         // On a small icon it would hide too much.
         let out = (side - icon.width * 0.3).max(0.0) / 2.0;
-        let corner = Point::new(icon.x - out, icon.y + icon.height - side + out);
-        let place = Rectangle::new(corner, Size::new(side, side));
         let ground = self.palette.background;
-        fill_quad(renderer, place.expand(1.0), round(), ground);
-        fill_quad(renderer, place, round(), color);
-        let badge = Svg::new(badge.handle()).color(ground);
-        renderer.draw_svg(badge, place.shrink(side * 0.14), scene.view);
+        let mut draw = |corner, radius: f32, badge: Icon, color| {
+            let place = Rectangle::new(corner, Size::new(side, side));
+            let border = |radius: f32| Border {
+                radius: radius.into(),
+                ..Border::default()
+            };
+            fill_quad(renderer, place.expand(1.0), border(radius + 1.0), ground);
+            fill_quad(renderer, place, border(radius), color);
+            let badge = Svg::new(badge.handle()).color(ground);
+            renderer.draw_svg(badge, place.shrink(side * 0.14), scene.view);
+        };
+        if let Some((badge, color)) = synced {
+            let corner = Point::new(icon.x - out, icon.y + icon.height - side + out);
+            draw(corner, side / 2.0, badge, color);
+        }
+        if let Some(guard) = entry.guard {
+            let badge = match guard {
+                Guard::ReadOnly => Icon::Lock,
+                Guard::Closed => Icon::Close,
+            };
+            let corner = Point::new(icon.x + icon.width - side + out, icon.y - out);
+            draw(corner, side * 0.22, badge, self.palette.muted);
+        }
     }
 
     fn draw_details(
@@ -656,7 +675,7 @@ impl<Message> Files<'_, Message> {
             draw(renderer, MOST_LINES, palette.text);
         });
         renderer.with_layer(scene.view, |renderer| {
-            self.draw_badge(renderer, scene, position);
+            self.draw_badges(renderer, scene, position);
         });
     }
 
@@ -926,7 +945,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Files<'_, Message> {
         // Pictures are drawn over all colored grounds of their layer.
         renderer.with_layer(clip, |renderer| {
             for position in visible.clone() {
-                self.draw_badge(renderer, &scene, position);
+                self.draw_badges(renderer, &scene, position);
             }
         });
         if self.folder.view.mode == Mode::Grid {

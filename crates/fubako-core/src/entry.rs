@@ -31,10 +31,22 @@ pub struct Entry {
     pub link: Option<Link>,
     /// The Unix permission bits.
     pub mode: Option<u32>,
+    /// What the user may not do with it.
+    pub guard: Option<Guard>,
     /// Where it leads when it is only a pointer, as in Recent and Network.
     pub target: Option<Location>,
     /// Where it was before it went to the trash, and when it did.
     pub trashed: Option<Trashed>,
+}
+
+/// How a file is kept from the user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Guard {
+    /// It can be read but not changed, though files can be put beside it. In a folder where
+    /// nothing can be changed there is nothing special about that.
+    ReadOnly,
+    /// It cannot even be read.
+    Closed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -163,6 +175,7 @@ pub(crate) mod tests {
             link: None,
             mode: None,
             target: None,
+            guard: None,
             trashed: None,
         }
     }

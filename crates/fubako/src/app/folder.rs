@@ -495,6 +495,7 @@ pub mod tests {
             link: None,
             mode: None,
             target: None,
+            guard: None,
             trashed: None,
         }
     }

@@ -12,7 +12,7 @@ use fubako_core::ops::{Conflict, Request, Trouble};
 use fubako_core::search::Outcome;
 use fubako_core::sieve::Rule;
 use fubako_core::thumbs::Picture;
-use fubako_core::{Entry, Error, Location};
+use fubako_core::{Entry, Error, Guard, Location};
 use fubako_ui::art::Art;
 use fubako_ui::{Palette, Scheme};
 use iced::{Point, Size};
@@ -344,6 +344,24 @@ async fn sync_badges_draw_in_both_schemes() {
         render(&app, &format!("sync-list-{scheme}"));
         open_menu(&mut app, None, Point::new(500.0, 200.0));
         render(&app, &format!("sync-menu-{scheme}"));
+    }
+}
+
+#[tokio::test]
+async fn files_kept_from_the_user_have_a_badge() {
+    use super::sync::tests::syncing;
+    for (palette, scheme) in [(Palette::DARK, "dark"), (Palette::LIGHT, "light")] {
+        let mut app = syncing(palette);
+        let mut entries = app.tab().folder.entries().to_vec();
+        let guards = [Guard::ReadOnly, Guard::Closed].into_iter().cycle();
+        for (entry, guard) in entries.iter_mut().zip(guards).take(12) {
+            entry.guard = Some(guard);
+        }
+        app.tab_mut().fill(entries);
+        app.tab_mut().folder.pick(3, Pick::Only);
+        render(&app, &format!("guard-grid-{scheme}"));
+        let _ = app.command(Command::Show(Mode::List));
+        render(&app, &format!("guard-list-{scheme}"));
     }
 }
 

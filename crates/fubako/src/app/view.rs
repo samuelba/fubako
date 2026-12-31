@@ -1,7 +1,7 @@
 //! How the window is laid out.
 
 use fubako_core::entry::plain;
-use fubako_core::{Entry, Error, Kind, Location};
+use fubako_core::{Entry, Error, Guard, Kind, Location};
 use fubako_ui::art::Art;
 use fubako_ui::icon::Icon;
 use fubako_ui::{radius, space, widget};
@@ -650,10 +650,19 @@ fn summary(tab: &Tab) -> String {
                 hidden => format!("{items}, {hidden} hidden"),
             }
         }
-        [only] => match only.size {
-            Some(size) => format!("“{}” selected ({})", only.name, format::size(size)),
-            None => format!("“{}” selected", only.name),
-        },
+        [only] => {
+            let size = only.size.map(|size| format!(" ({})", format::size(size)));
+            let guard = match only.guard {
+                Some(Guard::ReadOnly) => ", which you cannot change",
+                Some(Guard::Closed) => ", which you have no access to",
+                None => "",
+            };
+            format!(
+                "“{}” selected{}{guard}",
+                only.name,
+                size.unwrap_or_default()
+            )
+        }
         many => {
             let folders = many.iter().filter(|entry| entry.is_folder()).count();
             let mut words = format!("{} selected", format::count(many.len(), "item"));
