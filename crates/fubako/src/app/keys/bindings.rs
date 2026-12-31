@@ -66,6 +66,12 @@ pub const GROUPS: &[Group] = &[
             Shortcut::new(Command::EditPath, "path", "Type a Path", &["Ctrl+L"]),
             Shortcut::new(Command::Search, "search", "Search", &["Ctrl+F"]),
             Shortcut::new(
+                Command::SearchEverywhere,
+                "search-everywhere",
+                "Search Everywhere",
+                &["Ctrl+Shift+F"],
+            ),
+            Shortcut::new(
                 Command::Bookmark,
                 "bookmark",
                 "Bookmark This Folder",
@@ -207,6 +213,7 @@ pub const GROUPS: &[Group] = &[
         &[
             Shortcut::new(Command::NewWindow, "new-window", "New Window", &["Ctrl+N"]),
             Shortcut::new(Command::Fullscreen, "full-screen", "Full Screen", &["F11"]),
+            Shortcut::new(Command::Menu, "menu", "Main Menu", &["F10"]),
             Shortcut::new(Command::Settings, "settings", "Settings", &["Ctrl+,"]),
             Shortcut::new(Command::Quit, "quit", "Close Window", &["Ctrl+Q"]),
         ],

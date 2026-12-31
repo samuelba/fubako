@@ -389,6 +389,38 @@ pub fn for_folder(facts: &Facts<'_>, is_empty: bool) -> Vec<Item> {
         .0
 }
 
+/// The main menu, for what is not about certain files. A `window` of its own, not one in which
+/// another program lets choose files, has settings and other windows. What can be undone and done
+/// again is in `history`.
+pub fn main(facts: &Facts<'_>, history: (bool, bool), window: bool) -> Vec<Item> {
+    let takes = is_real(facts.here) && !facts.results;
+    let pastes = !facts.here.is_listing() && !facts.results && facts.can_paste;
+    let everywhere = "Search Everywhere";
+    Groups::default()
+        .with([
+            Some(command(Icon::NewFolder, "New Folder", Command::NewFolder).when(takes)),
+            Some(entry(Icon::NewFile, NEW_FILE, Does::Open(new_files(&[]))).when(takes)),
+        ])
+        .with([
+            Some(command(Icon::Paste, "Paste", Command::Paste).when(pastes)),
+            Some(command(Icon::Undo, "Undo", Command::Undo).when(history.0)),
+            Some(command(Icon::Redo, "Redo", Command::Redo).when(history.1)),
+        ])
+        .with([
+            Some(command(Icon::Refresh, "Reload", Command::Reload)),
+            Some(command(Icon::Search, everywhere, Command::SearchEverywhere)),
+            Some(
+                command(Icon::Shown, "Hidden Files", Command::ToggleHidden)
+                    .checked(facts.show_hidden),
+            ),
+        ])
+        .with([
+            window.then(|| command(Icon::External, "New Window", Command::NewWindow)),
+            window.then(|| command(Icon::Settings, "Settings", Command::Settings)),
+        ])
+        .0
+}
+
 /// What can be done with the synced folder that the files are in.
 fn syncing(Synced { folder, spot }: Synced<'_>, has_page: bool) -> Entry {
     const LONGEST: usize = 24;

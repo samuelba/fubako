@@ -5,11 +5,12 @@ use std::collections::HashSet;
 use fubako_core::{Location, search::MOST};
 use fubako_ui::icon::Icon;
 use fubako_ui::{space, widget};
-use iced::widget::{Id, container, operation, row, space as gap, stack, text_input};
+use iced::widget::{Id, container, operation, row, space as gap, stack, text, text_input};
 use iced::{Alignment, Element, Length, Padding, Task};
 
 use super::folder::{Pick, State};
-use super::tab::{Search, Tab};
+use super::keys::Command;
+use super::tab::{Scope, Search, Tab};
 use super::{App, Message, format, pathbar, style};
 
 fn field() -> Id {
@@ -17,11 +18,21 @@ fn field() -> Id {
 }
 
 impl App {
-    pub(super) fn begin_search(&mut self) -> Task<Message> {
+    pub(super) fn begin_search(&mut self, command: Command) -> Task<Message> {
+        let scope = match command {
+            Command::SearchEverywhere => Scope::Everywhere {
+                home: self.home.clone(),
+            },
+            _ => Scope::Below,
+        };
         self.path = None;
         self.renaming = None;
-        self.tab_mut().begin_search();
-        operation::focus(field()).chain(operation::select_all(field()))
+        let tab = self.tab_mut();
+        let id = tab.id;
+        let search = tab.begin_search(scope);
+        let search = search.map(move |event| Message::Tab(id, event));
+        let focus = operation::focus(field()).chain(operation::select_all(field()));
+        Task::batch([focus, search])
     }
 
     pub(super) fn end_search(&mut self) -> Task<Message> {
@@ -66,8 +77,15 @@ impl App {
     /// The field in place of the path bar.
     pub(super) fn search_field<'a>(&self, search: &'a Search) -> Element<'a, Message> {
         let palette = self.palette;
-        let name = self.name_of(self.tab().location());
-        let input = text_input(&format!("Search in “{name}” and below"), &search.text)
+        let everywhere = search.scope != Scope::Below;
+        let hint = match search.scope {
+            Scope::Below => {
+                let name = self.name_of(self.tab().location());
+                format!("Search in “{name}” and below")
+            }
+            Scope::Everywhere { .. } => "Search everywhere on this computer".to_owned(),
+        };
+        let input = text_input(&hint, &search.text)
             .id(field())
             .on_input(Message::SearchTyped)
             .on_submit(Message::SearchDone)
@@ -76,7 +94,7 @@ impl App {
                 top: 8.5,
                 bottom: 8.5,
                 left: 34.0,
-                right: 38.0,
+                right: if everywhere { 116.0 } else { 38.0 },
             })
             .style(style::input(palette, false));
         let close = widget::small_icon_button(
@@ -88,6 +106,7 @@ impl App {
         let around = row![
             style::icon(Icon::Search, 14.0, palette.muted),
             gap().width(Length::Fill),
+            everywhere.then(|| text("Everywhere").size(12).color(palette.muted)),
             close,
         ]
         .align_y(Alignment::Center);
@@ -149,7 +168,6 @@ mod tests {
     use crate::app::files::{Event, Spot};
     use crate::app::folder::tests::entry;
     use crate::app::jobs;
-    use crate::app::keys::Command;
     use crate::app::menu::Item;
     use crate::app::preview::{demo, found};
     use crate::app::tab::Way;
@@ -324,6 +342,19 @@ mod tests {
         let _ = app.update(Message::SearchEnds);
         assert!(app.tab().search().is_none());
         assert_eq!(app.tab().generation(), before, "it is not listed again");
+    }
+
+    #[tokio::test]
+    async fn a_search_goes_on_everywhere_with_its_text() {
+        let mut app = searching();
+        let text = app.tab().search().unwrap().text.clone();
+        let _ = app.command(Command::SearchEverywhere);
+        assert_eq!(app.tab().search().unwrap().text, text);
+        assert_eq!(app.title(), format!("“{text}” everywhere"));
+        let _ = app.command(Command::Search);
+        assert!(!app.tab().folder.everywhere);
+        let _ = app.update(Message::SearchEnds);
+        assert_eq!(*app.tab().location(), at("/srv/documents"));
     }
 
     #[tokio::test]

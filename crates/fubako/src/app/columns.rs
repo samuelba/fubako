@@ -51,15 +51,15 @@ impl Column {
         }
     }
 
-    /// What it says about `entry`, which is `here` or below.
-    pub fn value(self, entry: &Entry, here: &Location) -> String {
+    /// What it says about `entry`, which is in `common` or below, if there is such a folder.
+    pub fn value(self, entry: &Entry, common: Option<&Location>) -> String {
         match self {
             Self::Name => entry.name.clone(),
             Self::From => entry.trashed.as_ref().map_or_else(String::new, |trashed| {
                 let folder = trashed.from.parent().unwrap_or(&trashed.from);
                 Location::local(folder).display()
             }),
-            Self::Within => within(&entry.location, here),
+            Self::Within => within(&entry.location, common),
             Self::Size => entry.size.map_or_else(String::new, format::size),
             Self::Kind => format::kind(entry),
             Self::Modified => entry.modified.map_or_else(String::new, format::date),
@@ -67,14 +67,13 @@ impl Column {
     }
 }
 
-/// The way from `here` to the folder that `file` is in; nothing if that is `here`, and all of it
-/// if that is elsewhere.
-fn within(file: &Location, here: &Location) -> String {
+/// The way from the folder `common` to the one that `file` is in, or else all of its path.
+fn within(file: &Location, common: Option<&Location>) -> String {
     let Some(folder) = file.parent() else {
         return String::new();
     };
-    let (folder, here) = (folder.display(), here.display());
-    match folder.strip_prefix(&here) {
+    let folder = folder.display();
+    match common.and_then(|common| folder.strip_prefix(&common.display())) {
         Some(below) => below.trim_start_matches('/').to_owned(),
         None => folder,
     }
@@ -147,14 +146,13 @@ mod tests {
     #[test]
     fn files_found_say_where_they_are_below_the_folder() {
         let at = |path: &str| Location::local(path);
-        assert_eq!(within(&at("/a/b/c/x"), &at("/a")), "b/c");
-        assert_eq!(within(&at("/a/x"), &at("/a")), "");
-        assert_eq!(within(&at("/b/x"), &at("/")), "b");
-        let favorites = Location::from_uri("favorites:///").unwrap();
-        assert_eq!(within(&at("/a/b/x"), &favorites), "/a/b");
+        assert_eq!(within(&at("/a/b/c/x"), Some(&at("/a"))), "b/c");
+        assert_eq!(within(&at("/a/x"), Some(&at("/a"))), "");
+        assert_eq!(within(&at("/b/x"), Some(&at("/"))), "b");
+        assert_eq!(within(&at("/a/b/x"), None), "/a/b");
         let remote = |uri| Location::from_uri(uri).unwrap();
         let found = remote("smb://nas/files/my%20own/x");
-        assert_eq!(within(&found, &remote("smb://nas/files")), "my own");
+        assert_eq!(within(&found, Some(&remote("smb://nas/files"))), "my own");
     }
 
     #[test]

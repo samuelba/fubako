@@ -60,6 +60,12 @@ pub struct History {
 }
 
 impl History {
+    /// Whether there is something to undo, and to do again.
+    pub fn has(&self) -> (bool, bool) {
+        let undo = matches!(self.undo.last(), Some(Some(_)));
+        (undo, !self.redo.is_empty())
+    }
+
     /// Takes in what an operation changed.
     pub(super) fn record(&mut self, change: Option<Change>, lasting: bool, purpose: Purpose) {
         let Some(change) = change else {

@@ -668,7 +668,7 @@ impl<Message> Files<'_, Message> {
                     width: width - 16.0,
                     ..cell
                 };
-                let value = column.value(entry, &self.folder.location);
+                let value = column.value(entry, self.folder.common());
                 let (labels, view) = (scene.labels, scene.view);
                 labels.draw(renderer, &value, setting, place, color, view);
             }

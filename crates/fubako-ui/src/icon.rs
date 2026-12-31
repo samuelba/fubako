@@ -44,6 +44,7 @@ icons! {
     Edit => "pencil",
     Grid => "layout-grid",
     List => "list",
+    Menu => "menu",
     Sidebar => "panel-left",
     Preview => "panel-right",
     DualPane => "columns-2",

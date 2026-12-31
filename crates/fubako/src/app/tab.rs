@@ -15,7 +15,7 @@ use crate::work;
 
 #[cfg(test)]
 pub use search::Event as Found;
-pub use search::Search;
+pub use search::{Scope, Search};
 
 pub type Id = u64;
 
@@ -48,7 +48,7 @@ struct Visit {
     scroll: f32,
     selected: Vec<Location>,
     /// What was looked for in it.
-    search: Option<String>,
+    search: Option<(String, Scope)>,
 }
 
 /// How a tab gets to a folder.
@@ -176,7 +176,7 @@ impl Tab {
             location: self.folder.location.clone(),
             scroll: self.folder.scroll,
             selected: self.selected(),
-            search: search.map(|search| search.text),
+            search: search.map(|search| (search.text, search.scope)),
         };
         let came_from = left.location.clone();
         let visit = match way {
@@ -198,11 +198,11 @@ impl Tab {
             self.trail = location.clone();
         }
         self.folder = self.folder.next(location, view);
-        self.search = visit
-            .as_ref()
-            .and_then(|visit| Some(Search::new(visit.search.clone()?, view)));
-        if self.search.is_some() {
-            self.folder = self.folder.for_results();
+        let search = visit.as_ref().and_then(|visit| visit.search.clone());
+        self.search = search.map(|(text, scope)| Search::new(text, scope, view));
+        if let Some(search) = &self.search {
+            let everywhere = search.scope != Scope::Below;
+            self.folder = self.folder.for_results(everywhere);
         }
         self.scroll = visit.as_ref().map(|visit| visit.scroll);
         let selected = visit.map(|visit| visit.selected).unwrap_or_default();

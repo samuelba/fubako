@@ -891,6 +891,9 @@ mod tests {
         let _ = app.open_menu(iced::Point::ORIGIN, false);
         let menu = format!("{:?}", app.menu.as_ref().unwrap().items());
         assert!(menu.contains("Open in New Tab") && !menu.contains("Other Pane"));
+        let _ = app.update(Message::MainMenu);
+        let menu = format!("{:?}", app.menu.as_ref().unwrap().items());
+        assert!(menu.contains("Search Everywhere") && !menu.contains("Settings"));
     }
 
     #[test]

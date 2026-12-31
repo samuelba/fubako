@@ -185,7 +185,6 @@ impl App {
                 tab.can_go_forward()
             ),
             button(Icon::Up, "Up", Command::Up, up),
-            roomy.then(|| button(Icon::Refresh, "Reload", Command::Reload, true)),
             self.path_bar(),
             (roomy && whole).then(|| button(Icon::Plus, "New tab", Command::NewTab, true)),
             widget::icon_button(
@@ -223,7 +222,13 @@ impl App {
                 Command::TogglePreview,
                 true
             ),
-            whole.then(|| button(Icon::Settings, "Settings", Command::Settings, true)),
+            widget::icon_button(
+                Icon::Menu,
+                self.bindings.label("Menu", Command::Menu),
+                self.palette,
+                false,
+                Some(Message::MainMenu)
+            ),
         ]
         .spacing(space::XS)
         .padding(space::S)
@@ -273,20 +278,15 @@ impl App {
         pathbar::offers(path, self.palette, Message::Path)?;
         let buttons = |count: f32| space::S + count * (widget::CONTROL + space::XS);
         let offers = responsive(move |size| {
-            let more = if size.width >= ROOM_FOR_BUTTONS {
-                1.0
+            let more = if self.choosing.is_none() && size.width >= ROOM_FOR_BUTTONS {
+                2.0
             } else {
                 0.0
             };
-            let right = if self.choosing.is_some() {
-                4.0
-            } else {
-                5.0 + 2.0 * more
-            };
             let place = Padding {
                 top: space::S + pathbar::HEIGHT + 4.0,
-                left: buttons(4.0 + more),
-                right: buttons(right),
+                left: buttons(4.0),
+                right: buttons(5.0 + more),
                 bottom: 0.0,
             };
             let offers = pathbar::offers(path, self.palette, Message::Path);
@@ -458,8 +458,13 @@ impl App {
             State::Ready if folder.results => {
                 let search = tab.search()?;
                 let outcome = search.outcome?;
-                let name = self.name_of(tab.location());
-                let title = format!("Nothing in “{name}” is named “{}”", search.text.trim());
+                let text = search.text.trim();
+                let title = if folder.everywhere {
+                    format!("Nothing on this computer is named “{text}”")
+                } else {
+                    let name = self.name_of(tab.location());
+                    format!("Nothing in “{name}” is named “{text}”")
+                };
                 let hidden = self.hidden_note("Hidden files were left out", "includes them");
                 let hidden = (!folder.show_hidden).then_some(hidden);
                 let more = search::closed(outcome.closed).or(hidden);

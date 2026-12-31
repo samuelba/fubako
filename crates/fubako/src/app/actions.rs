@@ -8,6 +8,7 @@ use fubako_core::ops::{Change, Request};
 use fubako_core::places::Place;
 use fubako_core::templates::{self, Template};
 use fubako_core::{Entry, Error, Location, bookmarks, favorites, list, mount, pins};
+use fubako_ui::space;
 use iced::keyboard::Key;
 use iced::widget::operation;
 use iced::{Point, Task};
@@ -21,7 +22,7 @@ use super::menu::{self, Item, Menu, Then};
 use super::programs::{self, Program};
 use super::prompt::{self, Prompt, compress, open_with, properties::Properties};
 use super::tab::Way;
-use super::{App, Message, sidebar};
+use super::{App, Message, pathbar, sidebar};
 use crate::chooser::{Ask, What};
 use crate::desktop::terminal::{self, Words};
 use crate::work;
@@ -237,6 +238,24 @@ impl App {
             contents::for_place(place, self.is_bookmarked(place), device.next())
         };
         self.show_menu_beside(items);
+    }
+
+    /// Opens the main menu under its button at the end of the toolbar.
+    pub(super) fn open_main_menu(&mut self, by_key: bool) -> Task<Message> {
+        let here = self.tab().location().clone();
+        let window = self.choosing.is_none();
+        let items = contents::main(&self.facts(&here), self.history.has(), window);
+        self.show_menu_beside(items);
+        let under = space::S + pathbar::HEIGHT + space::XS;
+        if let Some(menu) = &mut self.menu {
+            menu.at = Point::new(self.window.width - space::S, under);
+            if by_key {
+                menu.start();
+            }
+        }
+        let number = self.menus;
+        let lookup = work::run(|| Offer::Templates(templates::all()));
+        Task::future(lookup).and_then(move |offer| Task::done(Message::Offered(number, offer)))
     }
 
     /// Opens a menu that is not for the files.

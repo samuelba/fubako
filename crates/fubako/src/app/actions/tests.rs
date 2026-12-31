@@ -424,6 +424,43 @@ async fn a_place_in_the_sidebar_has_a_menu_where_it_was_clicked() {
     assert!(format!("{menu:?}").contains("Remove Bookmark"));
 }
 
+#[tokio::test]
+async fn the_main_menu_opens_under_its_button_and_by_key() {
+    let mut app = app();
+    app.window = Size::new(900.0, 600.0);
+    let _ = app.update(Message::MainMenu);
+    let menu = app.menu.as_ref().unwrap();
+    assert!(menu.at.x > 880.0 && menu.at.y > pathbar::HEIGHT);
+    let _ = app.update(Message::Menu(menu::Event::Dismissed));
+    assert!(app.menu.is_none());
+    let _ = app.command(Command::Menu);
+    named(&mut app, Named::F10);
+    assert!(app.menu.is_none(), "the same key closes it");
+}
+
+#[tokio::test]
+async fn nothing_is_made_among_files_found() {
+    let mut app = app();
+    super::super::preview::found(&mut app, "report");
+    let _ = app.update(Message::MainMenu);
+    let offer = Offer::Templates(Vec::new());
+    let _ = app.update(Message::Offered(app.menus, offer));
+    let items = app.menu.as_ref().unwrap().items();
+    let possible = |label: &str| {
+        let is_so = |item: &Item| {
+            matches!(item, Item::Entry(entry) if entry.label == label
+            && !matches!(entry.does, menu::Does::Nothing))
+        };
+        items.iter().any(is_so)
+    };
+    for label in ["New Folder", contents::NEW_FILE, "Paste", "Undo"] {
+        assert!(!possible(label), "{label}");
+    }
+    for label in ["Reload", "Search Everywhere", "Settings"] {
+        assert!(possible(label), "{label}");
+    }
+}
+
 #[test]
 fn a_bookmark_moves_before_another_or_to_the_end() {
     let at = |path: &str| Location::local(path);

@@ -413,7 +413,7 @@ mod tests {
         let _ = app.go(at("/b"), Way::To);
         assert!(app.across().is_some());
         let _ = app.command(Command::SwitchPane);
-        let _ = app.begin_search();
+        let _ = app.command(Command::Search);
         let _ = app.search_typed("x".to_owned());
         let _ = app.tab_mut().search_now();
         let _ = app.command(Command::SwitchPane);

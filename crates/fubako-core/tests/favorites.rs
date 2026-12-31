@@ -40,7 +40,7 @@ fn favorites_are_kept_told_and_listed() {
 
     let query = search::Query::new("beach", false).unwrap();
     let mut found = Vec::new();
-    search::search(&here, &query, &none, |entries| found.extend(entries)).unwrap();
+    search::search(&[here], &query, &none, |entries| found.extend(entries)).unwrap();
     assert_eq!(found.len(), 1, "what is in them is found too");
 
     let elsewhere = place("pictures");

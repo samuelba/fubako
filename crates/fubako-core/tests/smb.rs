@@ -113,9 +113,14 @@ fn files_go_there_and_back(share: &Location) {
 
     let (query, none) = (search::Query::new("txt", false), gio::Cancellable::new());
     let mut found = Vec::new();
-    let looked = search::search(share, &query.unwrap(), &none, |entries| {
-        found.extend(entries);
-    });
+    let looked = search::search(
+        std::slice::from_ref(share),
+        &query.unwrap(),
+        &none,
+        |entries| {
+            found.extend(entries);
+        },
+    );
     assert_eq!((looked.unwrap().closed, found.len()), (0, 2));
     run(Request::Delete(vec![folder]));
     assert_eq!(names(share), ["hello.txt"]);

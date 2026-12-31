@@ -44,6 +44,8 @@ pub struct Folder {
     pub show_hidden: bool,
     /// The files were found in the folder and below it.
     pub results: bool,
+    /// They may also be elsewhere.
+    pub everywhere: bool,
     /// What is wanted of the files, if not all.
     sieve: Option<Arc<Sieve>>,
     /// How many it holds back.
@@ -74,6 +76,7 @@ impl Folder {
             size: Size::new(800.0, 600.0),
             show_hidden,
             results: false,
+            everywhere: false,
             sieve: None,
             held_back: 0,
             entries: Vec::new(),
@@ -102,15 +105,21 @@ impl Folder {
         self.results || self.location.is_favorites()
     }
 
-    /// The same folder, to take in files found in it and below.
+    /// The folder that all the files are in or below, if there is one.
+    pub fn common(&self) -> Option<&Location> {
+        (!self.everywhere && !self.location.is_favorites()).then_some(&self.location)
+    }
+
+    /// The same folder, to take in files found in it and below, or `everywhere`.
     #[must_use]
-    pub fn for_results(&self) -> Self {
+    pub fn for_results(&self, everywhere: bool) -> Self {
         let view = View {
             mode: Mode::List,
             ..self.view
         };
         Self {
             results: true,
+            everywhere,
             ..self.next(self.location.clone(), view)
         }
     }
@@ -122,6 +131,7 @@ impl Folder {
         let awaited = std::mem::take(&mut self.awaited);
         *self = Self {
             results: self.results,
+            everywhere: self.everywhere,
             awaited: if awaited.is_empty() {
                 selected
             } else {
@@ -156,7 +166,7 @@ impl Folder {
         // One after another, as a file may have taken the place another left.
         for (from, to) in pairs {
             if let Some(index) = places.remove(from)
-                && (to.is_within(&self.location) || self.location.is_favorites())
+                && self.common().is_none_or(|folder| to.is_within(folder))
             {
                 self.entries[index].location = to.clone();
                 places.insert(to.clone(), index);
@@ -560,7 +570,7 @@ pub mod tests {
         folder.view.sort = folder.view.sort.toggled(SortBy::Name);
         folder.arrange();
         assert_eq!(order(&folder), ["c", "d", "b", "a"], "folders stay first");
-        let mut found = folder.for_results();
+        let mut found = folder.for_results(false);
         found.fill(entries);
         assert_eq!(order(&found), ["c", "b", "d", "a"], "not among results");
     }

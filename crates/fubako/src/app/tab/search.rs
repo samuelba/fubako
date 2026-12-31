@@ -29,10 +29,21 @@ pub enum Event {
     Again(Vec<Location>, Vec<Entry>),
 }
 
+/// Where a search looks for files.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Scope {
+    /// In the folder of the tab and all below it.
+    #[default]
+    Below,
+    /// On all of this computer, in the home folder first.
+    Everywhere { home: Location },
+}
+
 /// What is looked for in a tab.
 #[derive(Debug)]
 pub struct Search {
     pub text: String,
+    pub scope: Scope,
     /// How it ended, once it has.
     pub outcome: Option<Outcome>,
     /// What is in view was found for an earlier text.
@@ -43,9 +54,10 @@ pub struct Search {
 }
 
 impl Search {
-    pub(super) fn new(text: String, view: View) -> Self {
+    pub(super) fn new(text: String, scope: Scope, view: View) -> Self {
         Self {
             text,
+            scope,
             outcome: None,
             stale: true,
             cancellable: gio::Cancellable::new(),
@@ -67,11 +79,21 @@ impl Tab {
         self.search.as_ref()
     }
 
-    /// Prepares for a search. The folder stays in view until there is something to look for.
-    pub fn begin_search(&mut self) {
+    /// Prepares for a search. The folder stays in view until there is something to look for. What
+    /// was looked for elsewhere is now looked for in this `scope`.
+    pub fn begin_search(&mut self, scope: Scope) -> Task<Numbered> {
         let view = self.folder.view;
-        self.search
-            .get_or_insert_with(|| Search::new(String::new(), view));
+        let new = || Search::new(String::new(), Scope::default(), view);
+        let search = self.search.get_or_insert_with(new);
+        if search.scope == scope {
+            return Task::none();
+        }
+        search.scope = scope;
+        // Without a text the folder stays, and may still be loading.
+        if search.query(true).is_none() {
+            return Task::none();
+        }
+        self.search_now()
     }
 
     /// Looks for `text` once nothing more is typed.
@@ -141,21 +163,29 @@ impl Tab {
         search.cancellable = cancellable.clone();
         search.outcome = None;
         search.stale = true;
+        let scope = search.scope.clone();
+        let everywhere = scope != Scope::Below;
         if !self.folder.results {
             search.view = self.folder.view;
-            self.folder = self.folder.for_results();
+        }
+        if !self.folder.results || self.folder.everywhere != everywhere {
+            self.folder = self.folder.for_results(everywhere);
         }
         self.generation += 1;
         self.slow = false;
         self.reload_due = false;
-        let (generation, folder) = (self.generation, self.location().clone());
+        let (generation, here) = (self.generation, self.location().clone());
         let (sender, found) = mpsc::unbounded();
         let work = work::run(move || {
             // Nobody waits any more when the tab is gone.
             let send = |event| drop(sender.unbounded_send(event));
             let found = |entries| send(Event::Found(entries));
+            let folders = match scope {
+                Scope::Below => vec![here],
+                Scope::Everywhere { home } => search::everywhere(&home),
+            };
             send(Event::Done(search::search(
-                &folder,
+                &folders,
                 &query,
                 &cancellable,
                 found,
@@ -291,7 +321,7 @@ mod tests {
     fn searching() -> Tab {
         let mut tab = Tab::new(1, at("/a"), View::default(), false);
         tab.fill(vec![entry(&at("/a"), "x1"), entry(&at("/a"), "y")]);
-        tab.begin_search();
+        let _ = tab.begin_search(Scope::Below);
         let _ = tab.look_for("x".to_owned());
         assert_eq!(names(&tab), ["x1", "y"], "not before nothing more is typed");
         send(&mut tab, Event::Due);
@@ -351,7 +381,7 @@ mod tests {
     async fn a_slow_folder_stays_when_a_search_is_only_prepared() {
         let mut tab = Tab::new(1, at("/a"), View::default(), false);
         tab.fill(vec![entry(&at("/a"), "x1")]);
-        tab.begin_search();
+        let _ = tab.begin_search(Scope::Below);
         let slow = (tab.generation, super::super::Event::Slow);
         let _ = tab.update(slow).unwrap();
         assert_eq!(names(&tab), ["x1"]);
@@ -373,6 +403,34 @@ mod tests {
             [at("/a/b/x0")],
             "what was picked since goes before"
         );
+    }
+
+    #[tokio::test]
+    async fn a_search_goes_on_everywhere_and_back_below() {
+        let mut tab = searching();
+        let everywhere = Scope::Everywhere { home: at("/a") };
+        let _ = tab.begin_search(everywhere.clone());
+        assert_eq!(tab.search().unwrap().text, "x");
+        assert!(tab.folder.common().is_none() && tab.folder.is_empty());
+        found(&mut tab, &[("/b", "x2")]);
+        tab.follow(&Change::Moved(vec![(at("/b/x2"), at("/c/x2"))]));
+        assert_eq!(names(&tab), ["x2"], "it is still where was looked");
+        let _ = tab.go(at("/b"), Way::To, View::default());
+        let _ = tab.go(at("/a"), Way::Back, View::default());
+        assert_eq!(tab.search().unwrap().scope, everywhere);
+        assert!(tab.folder.everywhere);
+        let _ = tab.begin_search(Scope::Below);
+        assert_eq!(tab.folder.common(), Some(&at("/a")));
+    }
+
+    #[tokio::test]
+    async fn another_scope_without_a_text_leaves_the_folder_alone() {
+        let mut tab = Tab::new(1, at("/a"), View::default(), false);
+        let _ = tab.open();
+        let generation = tab.generation;
+        let _ = tab.begin_search(Scope::Everywhere { home: at("/a") });
+        assert_eq!(tab.generation, generation);
+        assert!(tab.is_loading() && !tab.folder.results);
     }
 
     #[tokio::test]

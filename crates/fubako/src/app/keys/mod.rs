@@ -19,6 +19,8 @@ pub enum Command {
     EditPath,
     /// Looks for files in the folder and below.
     Search,
+    /// Looks for files on all of this computer.
+    SearchEverywhere,
     NewTab,
     CloseTab,
     ReopenTab,
@@ -27,6 +29,8 @@ pub enum Command {
     /// The tab with this number, from 0.
     Tab(usize),
     NewWindow,
+    /// Opens the main menu.
+    Menu,
     Settings,
     Quit,
     Fullscreen,

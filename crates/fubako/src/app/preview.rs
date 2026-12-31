@@ -122,7 +122,11 @@ fn furnished(mut app: App, palette: Palette) -> App {
 
 /// Looks for `text` and finds a few files.
 pub fn found(app: &mut App, text: &str) {
-    let _ = app.command(Command::Search);
+    found_by(app, Command::Search, text);
+}
+
+fn found_by(app: &mut App, search: Command, text: &str) {
+    let _ = app.command(search);
     let _ = app.update(Message::SearchTyped(text.to_owned()));
     let _ = app.tab_mut().search_now();
     let here = Location::local("/srv/documents");
@@ -712,6 +716,19 @@ async fn menus_draw_in_both_schemes() {
     let _ = app.update(Message::StepMenu(Location::local("/srv")));
     let _ = app.update(Message::PlaceMenuAt(Point::new(270.0, 30.0)));
     render(&app, "menu-path");
+    for (palette, scheme) in [(Palette::DARK, "dark"), (Palette::LIGHT, "light")] {
+        let mut app = demo(palette);
+        app.window = WINDOW;
+        let _ = app.update(Message::MainMenu);
+        let _ = app.update(Message::Menu(menu::Event::Over(menu::Level::Menu, 1)));
+        render(&app, &format!("menu-main-{scheme}"));
+        app.window = super::MIN_SIZE;
+        let _ = app.command(Command::Menu);
+        render_at(&app, &format!("menu-main-small-{scheme}"), super::MIN_SIZE);
+        app.menu = None;
+        found_by(&mut app, Command::SearchEverywhere, "report");
+        render(&app, &format!("search-everywhere-{scheme}"));
+    }
     app.menu = None;
     app.tab_mut().folder.resize(Size::new(560.0, 320.0));
     open_menu(&mut app, Some(0), Point::new(200.0, 160.0));

@@ -273,6 +273,8 @@ pub enum Message {
     PlaceMenu(Location),
     /// The menu of a folder in the path bar is wanted.
     StepMenu(Location),
+    /// Opens the main menu, under its button.
+    MainMenu,
     /// Where in the window that was.
     PlaceMenuAt(Point),
     /// Does this with a folder, whatever is selected.
@@ -551,6 +553,7 @@ impl App {
     fn title_of(&self, tab: &Tab) -> String {
         let name = self.name_of(tab.location());
         match tab.search().filter(|_| tab.folder.results) {
+            Some(search) if tab.folder.everywhere => format!("“{}” everywhere", search.text.trim()),
             Some(search) => format!("“{}” in {name}", search.text.trim()),
             None => name,
         }
@@ -818,6 +821,7 @@ impl App {
             Message::Dismissed => return self.dismiss(),
             Message::NameEdited(name) => self.name_edited(name),
             Message::NameDone => return self.finish_rename(),
+            Message::MainMenu => return self.open_main_menu(false),
             Message::SearchTyped(text) => return self.search_typed(text),
             Message::SearchDone => return self.search_done(),
             Message::SearchEnds => return self.end_search(),
@@ -842,6 +846,12 @@ impl App {
         self.leave_prompt()
     }
 
+    fn reload(&mut self) -> Task<Message> {
+        let tab = self.tab_mut();
+        let id = tab.id;
+        tab.reload().map(move |event| Message::Tab(id, event))
+    }
+
     fn command(&mut self, command: Command) -> Task<Message> {
         if !matches!(command, Command::Step(..) | Command::Escape | Command::Open) {
             self.end_typing();
@@ -855,13 +865,10 @@ impl App {
                 }
             }
             Command::Home => return self.go(self.home.clone(), Way::To),
-            Command::Reload => {
-                let tab = self.tab_mut();
-                let id = tab.id;
-                return tab.reload().map(move |event| Message::Tab(id, event));
-            }
+            Command::Reload => return self.reload(),
             Command::EditPath => return self.edit_path(None),
-            Command::Search => return self.begin_search(),
+            Command::Search | Command::SearchEverywhere => return self.begin_search(command),
+            Command::Menu => return self.open_main_menu(true),
             Command::NewTab
             | Command::CloseTab
             | Command::ReopenTab

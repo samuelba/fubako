@@ -151,10 +151,12 @@ impl Menu {
         &self.items
     }
 
-    /// Fills the submenu called `label` with what was looked up meanwhile.
+    /// Fills the submenu called `label` with what was looked up meanwhile, if it can be opened.
     pub fn fill(&mut self, label: &str, items: Vec<Item>) {
         let found = self.items.iter_mut().find_map(|item| match item {
-            Item::Entry(entry) if entry.label == label => Some(entry),
+            Item::Entry(entry) if entry.label == label => {
+                matches!(entry.does, Does::Open(_)).then_some(entry)
+            }
             _ => None,
         });
         if let Some(entry) = found {
@@ -265,7 +267,7 @@ impl Menu {
                 self.inner = None;
                 self.open = None;
             }
-            Key::Named(Named::Escape | Named::ContextMenu) => return Then::Close,
+            Key::Named(Named::Escape | Named::ContextMenu | Named::F10) => return Then::Close,
             Key::Named(Named::Enter | Named::Space) => return self.choose(),
             Key::Character(letter) => return self.letter(letter),
             _ => {}

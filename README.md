@@ -79,7 +79,8 @@ no answer. When there is one, a notice offers
 |---|---|
 | **Path** | Breadcrumbs that turn into a text field with Ctrl+L, a click beside them, or by typing `/` or `~`. It completes names, knows `~`, `$HOME` and addresses such as `smb://nas/photos`, and Tab accepts. The path of a file opens its folder and selects it. Each folder of the breadcrumbs has a context menu, to open it in a tab, the other pane or a terminal, for example. |
 | **Typing** | Shows only the files whose names match, in this folder only. A few letters are enough: `anrp` finds `annual report.pdf`. Enter opens, Esc ends it. A setting jumps from match to match among all files instead. |
-| **Search** | Ctrl+F looks through the folder and everything below it, and shows what it finds as it goes. |
+| **Search** | Ctrl+F looks through the folder and everything below it, and shows what it finds as it goes. **Search Everywhere** in the menu, or Ctrl+Shift+F, looks through your home folder and then the rest of this computer. |
+| **Menu** | The button at the end of the toolbar, or F10: make a folder or file, paste, undo, reload, search everywhere, and the settings. |
 | **Views** | Icons or a list, tabs, and two panes with F3 or **Open in Other Pane**. Drag tabs to put them in another order. Each folder keeps the look you gave it. |
 | **Files** | Copying, moving and deleting run in the background, with progress, and ask what to do when a name is taken. Drop files on a folder, a tab, the sidebar or a part of the path. Copying, moving, renaming and the trash can be undone. Select several files and press F2 to rename them all, with a preview of the new names. |
 | **Pins** | **Pin to Top** in the context menu puts files and folders before the others in their folder, with a badge. They are shared with Nemo, and stay with a file that is renamed or moved. |
@@ -110,6 +111,7 @@ These are the usual ones. You can give a command other keys, or several, in the 
 | Ctrl+L, `/`, `~` | Type a path |
 | Any letter | Show the matching files of this folder |
 | Ctrl+F | Search below this folder |
+| Ctrl+Shift+F | Search everywhere |
 | Space | Preview |
 | Alt+← → ↑, Backspace | Back, forward, up |
 | Alt+Home | Home |
@@ -132,6 +134,7 @@ These are the usual ones. You can give a command other keys, or several, in the 
 | F9 | Sidebar |
 | Alt+Enter | Properties |
 | Menu, Shift+F10 | Context menu |
+| F10 | Main menu |
 | Ctrl+, | Settings |
 
 ### From a terminal

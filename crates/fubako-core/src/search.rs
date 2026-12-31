@@ -13,8 +13,9 @@ use crate::{Entry, Error, Location, Result, list};
 pub const MOST: usize = 5000;
 /// How often what was found is told.
 const PAUSE: Duration = Duration::from_millis(100);
-/// Folders of the system that hold no files, but many names.
-const NO_FILES: [&str; 3] = ["/proc", "/sys", "/dev"];
+/// Folders of the system that hold no files, but many names, and the one that shows those of
+/// servers and phones, which are slow and have places of their own.
+const NO_FILES: [&str; 4] = ["/proc", "/sys", "/dev", "/run/user"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Text {
@@ -96,21 +97,36 @@ pub struct Outcome {
     pub cut: bool,
 }
 
-/// Looks through `folder` and all below it, the nearest first, and tells what is `found` as it
-/// goes. Links are found but not followed.
+/// The folders to look through to find a file wherever it is on this computer: `home` first.
+pub fn everywhere(home: &Location) -> Vec<Location> {
+    let path = home.path().and_then(|home| home.canonicalize().ok());
+    let mut folders = vec![path.map_or_else(|| home.clone(), Location::Local)];
+    let all = Location::local("/");
+    if folders[0] != all {
+        folders.push(all);
+    }
+    folders
+}
+
+/// Looks through one after another of `folders` and all below, the nearest first, and tells what
+/// is `found` as it goes. Links are found but not followed. It fails if the first cannot be read.
 pub fn search(
-    folder: &Location,
+    folders: &[Location],
     query: &Query,
     cancellable: &gio::Cancellable,
     mut found: impl FnMut(Vec<Entry>),
 ) -> Result<Outcome> {
     let mut outcome = Outcome::default();
-    let mut folders = VecDeque::new();
-    let (mut batch, below) = look(folder, query, MOST, cancellable)?;
-    folders.extend(below);
+    let mut starts = folders.iter();
+    let Some(first) = starts.next() else {
+        return Ok(outcome);
+    };
+    let is_new = |folder: &Location| !folders.contains(folder);
+    let (mut batch, below) = look(first, query, MOST, cancellable)?;
+    let mut waiting: VecDeque<_> = below.into_iter().filter(is_new).collect();
     let (mut count, mut told) = (batch.len(), Instant::now());
     while count <= MOST
-        && let Some(folder) = folders.pop_front()
+        && let Some(folder) = waiting.pop_front().or_else(|| starts.next().cloned())
     {
         if cancellable.is_cancelled() {
             return Err(Error::Cancelled);
@@ -119,7 +135,7 @@ pub fn search(
             Ok((fitting, below)) => {
                 count += fitting.len();
                 batch.extend(fitting);
-                folders.extend(below);
+                waiting.extend(below.into_iter().filter(is_new));
             }
             Err(Error::Cancelled) => return Err(Error::Cancelled),
             Err(_) => outcome.closed += 1,
@@ -220,11 +236,41 @@ mod tests {
         let query = Query::new(text, hidden).unwrap();
         let mut names = Vec::new();
         let folder = Location::local(folder);
-        search(&folder, &query, &gio::Cancellable::new(), |entries| {
+        search(&[folder], &query, &gio::Cancellable::new(), |entries| {
             names.extend(entries.into_iter().map(|entry| entry.name));
         })
         .unwrap();
         names
+    }
+
+    #[test]
+    fn a_folder_looked_through_first_is_not_again_with_those_around_it() {
+        let folder = tree();
+        let at = |name: &str| Location::local(folder.path().join(name));
+        let query = Query::new("bericht", false).unwrap();
+        let mut found = Vec::new();
+        let folders = [at("a"), Location::local(folder.path())];
+        let none = gio::Cancellable::new();
+        search(&folders, &query, &none, |entries| {
+            found.extend(entries.into_iter().map(|entry| entry.location));
+        })
+        .unwrap();
+        found[..2].sort_unstable_by_key(Location::display);
+        let expected = ["a/b/Bericht alt", "a/b/bericht 2026.pdf", "BERICHT.txt"];
+        assert_eq!(found, expected.map(at));
+    }
+
+    #[test]
+    fn everywhere_is_home_and_then_all_of_the_computer() {
+        let folder = tempfile::tempdir().unwrap();
+        let (home, link) = (folder.path().join("home"), folder.path().join("link"));
+        fs::create_dir(&home).unwrap();
+        symlink(&home, &link).unwrap();
+        let all = Location::local("/");
+        let real = Location::Local(home.canonicalize().unwrap());
+        assert_eq!(everywhere(&Location::local(&link)), [real, all.clone()]);
+        assert_eq!(everywhere(&all), [all]);
+        assert!(has_files(Path::new("/run/media")) && !has_files(Path::new("/run/user")));
     }
 
     fn tree() -> tempfile::TempDir {
@@ -288,10 +334,15 @@ mod tests {
         let cancelled = gio::Cancellable::new();
         cancelled.cancel();
         let here = Location::local(folder.path());
-        let ended = search(&here, &query, &cancelled, |_| {});
+        let ended = search(std::slice::from_ref(&here), &query, &cancelled, |_| {});
         assert_eq!(ended, Err(Error::Cancelled));
         let gone = here.join("no");
-        let gone = search(&gone, &query, &gio::Cancellable::new(), |_| {});
+        let gone = search(
+            std::slice::from_ref(&gone),
+            &query,
+            &gio::Cancellable::new(),
+            |_| {},
+        );
         assert_eq!(gone, Err(Error::NotFound));
     }
 
@@ -304,9 +355,14 @@ mod tests {
         let query = Query::new("a", false).unwrap();
         let mut count = 0;
         let here = Location::local(folder.path());
-        let outcome = search(&here, &query, &gio::Cancellable::new(), |more| {
-            count += more.len();
-        });
+        let outcome = search(
+            std::slice::from_ref(&here),
+            &query,
+            &gio::Cancellable::new(),
+            |more| {
+                count += more.len();
+            },
+        );
         assert_eq!((count, outcome.unwrap().cut), (MOST, true));
     }
 
@@ -317,7 +373,10 @@ mod tests {
         let cancellable = gio::Cancellable::new();
         let mut entries = Vec::new();
         let here = Location::local(folder.path());
-        search(&here, &query, &cancellable, |more| entries.extend(more)).unwrap();
+        search(std::slice::from_ref(&here), &query, &cancellable, |more| {
+            entries.extend(more);
+        })
+        .unwrap();
         fs::remove_file(folder.path().join("BERICHT.txt")).unwrap();
         assert_eq!(look_again(entries, &cancellable).len(), 2);
     }
