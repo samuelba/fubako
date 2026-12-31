@@ -48,7 +48,7 @@ jobs:
         with:
           tool: cargo-nextest
       - run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libglib2.0-dev
-      - run: cargo nextest run --workspace --locked
+      - run: cargo nextest run --workspace --locked --no-fail-fast
       - run: cargo build --release --locked -p fubako
 
   coverage:
@@ -62,7 +62,7 @@ jobs:
           tool: cargo-llvm-cov,cargo-nextest
       - run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libglib2.0-dev
       - run: >-
-          cargo llvm-cov nextest --locked --fail-under-lines 80
+          cargo llvm-cov nextest --locked --no-fail-fast --fail-under-lines 80
           --package fubako-archive --package fubako-core --package fubako-sync
           --package fubako-ui --package fubako-update
 
