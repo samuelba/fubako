@@ -1252,7 +1252,7 @@ dependencies = [
 
 [[package]]
 name = "fubako"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1284,7 +1284,7 @@ dependencies = [
 
 [[package]]
 name = "fubako-archive"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bzip2",
  "flate2",
@@ -1303,7 +1303,7 @@ dependencies = [
 
 [[package]]
 name = "fubako-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "futures",
  "gio",
@@ -1326,7 +1326,7 @@ dependencies = [
 
 [[package]]
 name = "fubako-sync"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bytes",
  "futures",
@@ -1348,7 +1348,7 @@ dependencies = [
 
 [[package]]
 name = "fubako-ui"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "iced",
  "resvg",
@@ -1356,7 +1356,7 @@ dependencies = [
 
 [[package]]
 name = "fubako-update"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "directories",
  "minisign-verify",
