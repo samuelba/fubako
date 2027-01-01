@@ -15,7 +15,8 @@ impl App {
         let current = self.tab().location().clone();
         let select = text.is_none();
         let text = text.unwrap_or_else(|| current.display());
-        let (editing, task) = pathbar::Editing::start(text, select, current);
+        let files = self.settings.complete_files;
+        let (editing, task) = pathbar::Editing::start(text, select, current, files);
         self.path = Some(editing);
         task.map(Message::Path)
     }

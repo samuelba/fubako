@@ -59,6 +59,8 @@ pub struct Editing {
     typed: String,
     /// Relative paths start here.
     current: Location,
+    /// Files are offered too, not only folders.
+    files: bool,
     names: Option<(Location, Vec<Entry>)>,
     asked: Option<(Location, gio::Cancellable)>,
     completions: Vec<Completion>,
@@ -79,7 +81,12 @@ impl Drop for Editing {
 
 impl Editing {
     /// Starts with `text`, selected whole if it is to be replaced by typing.
-    pub fn start(text: String, select: bool, current: Location) -> (Self, Task<Event>) {
+    pub fn start(
+        text: String,
+        select: bool,
+        current: Location,
+        files: bool,
+    ) -> (Self, Task<Event>) {
         let mut editing = Self {
             shown: text.clone(),
             // A path that is only shown is the current folder's.
@@ -87,6 +94,7 @@ impl Editing {
             pending: None,
             typed: text,
             current,
+            files,
             names: None,
             asked: None,
             completions: Vec::new(),
@@ -214,7 +222,7 @@ impl Editing {
             return Task::none();
         }
         self.completions = typed
-            .candidates(names)
+            .candidates(names, self.files)
             .into_iter()
             .take(MOST)
             .map(|entry| Completion {
@@ -500,7 +508,11 @@ mod tests {
     }
 
     fn typing(text: &str, names: &[&str]) -> Editing {
-        let (mut editing, _) = Editing::start("/x/".to_owned(), false, at("/now"));
+        typing_with(text, names, false)
+    }
+
+    fn typing_with(text: &str, names: &[&str], files: bool) -> Editing {
+        let (mut editing, _) = Editing::start("/x/".to_owned(), false, at("/now"), files);
         let folder = at("/x");
         let names = names.iter().map(|name| entry(&folder, name)).collect();
         let _ = editing.update(Event::Listed(folder, Ok(names)));
@@ -517,6 +529,21 @@ mod tests {
         assert_eq!(editing.shown, "/x/downloads/");
         let _ = editing.update(Event::Edited("/x/do".to_owned()));
         assert_eq!(editing.shown, "/x/do", "deleting must not bring it back");
+    }
+
+    #[tokio::test]
+    async fn files_are_completed_only_if_asked_for() {
+        let names = ["notes.txt", "docs/"];
+        for (text, files, shown, offered) in [
+            ("/x/n", false, "/x/n", 0),
+            ("/x/n", true, "/x/notes.txt", 1),
+            ("/x/", false, "/x/", 1),
+            ("/x/", true, "/x/", 2),
+        ] {
+            let editing = typing_with(text, &names, files);
+            assert_eq!(editing.shown, shown, "{text} {files}");
+            assert_eq!(editing.completions().len(), offered, "{text} {files}");
+        }
     }
 
     #[tokio::test]
@@ -549,7 +576,7 @@ mod tests {
         let odd = folder.join(std::ffi::OsStr::from_bytes(b"caf\xe9"));
         let mut named = entry(&folder, "caf\u{fffd}/");
         named.location = odd.clone();
-        let (mut editing, _) = Editing::start("/x/".to_owned(), false, at("/now"));
+        let (mut editing, _) = Editing::start("/x/".to_owned(), false, at("/now"), false);
         let _ = editing.update(Event::Listed(folder, Ok(vec![named])));
         assert_eq!(editing.target, None);
         let _ = editing.update(Event::Edited("/x/c".to_owned()));

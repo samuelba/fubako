@@ -332,6 +332,12 @@ impl App {
                 Edit::Typing
             ),
             look.switch(
+                "Complete names of files in the path",
+                "Otherwise only those of folders.",
+                settings.complete_files,
+                Some(Edit::CompleteFiles)
+            ),
+            look.switch(
                 "Remember how each folder looks",
                 "Icons or a list, their size and order. Otherwise all folders look the same.",
                 settings.remember_views,

@@ -1,7 +1,10 @@
+use fubako_core::Location;
 use fubako_ui::{Palette, Scheme};
 
 use super::*;
+use crate::app::folder::tests::entry;
 use crate::app::keys::Command;
+use crate::app::pathbar;
 use crate::app::preview::demo;
 
 fn open() -> App {
@@ -31,6 +34,22 @@ async fn what_is_chosen_counts_at_once() {
     edit(&mut app, Edit::Sync(false));
     edit(&mut app, Edit::Typing(Typing::Jump));
     assert!(!app.settings.sync && app.settings.typing == Typing::Jump);
+}
+
+#[tokio::test]
+async fn the_path_completes_files_once_that_is_chosen() {
+    let mut app = open();
+    let offered = |app: &mut App| {
+        let _ = app.edit_path(Some("/srv/".to_owned()));
+        let folder = Location::local("/srv");
+        let names = ["docs/", "notes.txt"].map(|name| entry(&folder, name));
+        let listed = pathbar::Event::Listed(folder, Ok(names.into()));
+        let _ = app.update(Message::Path(listed));
+        app.path.as_ref().unwrap().completions().len()
+    };
+    assert_eq!(offered(&mut app), 1);
+    edit(&mut app, Edit::CompleteFiles(true));
+    assert_eq!(offered(&mut app), 2);
 }
 
 #[tokio::test]

@@ -404,6 +404,7 @@ async fn tabs_and_typing_draw() {
 #[tokio::test]
 async fn the_path_bar_draws_completions_and_errors() {
     let mut app = demo(Palette::DARK);
+    app.settings.complete_files = true;
     let _ = app.edit_path(Some("/srv/documents/".to_owned()));
     let folder = Location::local("/srv/documents");
     let listed = pathbar::Event::Listed(folder.clone(), Ok(files(&folder)));

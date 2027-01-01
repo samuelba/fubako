@@ -38,6 +38,8 @@ pub struct Settings {
     /// The buttons that are left out of the toolbar.
     pub hidden_tools: BTreeSet<Tool>,
     pub typing: Typing,
+    /// The path bar completes the names of files too, not only of folders.
+    pub complete_files: bool,
     pub terminal: Terminal,
     /// The kind of archive made last.
     pub packing: Packing,
@@ -71,6 +73,7 @@ impl Default for Settings {
             system_icons: false,
             hidden_tools: BTreeSet::new(),
             typing: Typing::default(),
+            complete_files: false,
             terminal: Terminal::default(),
             packing: Packing::default(),
             actions: Vec::new(),
@@ -364,6 +367,7 @@ mod tests {
             hidden_tools: BTreeSet::from([Tool::NewTab, Tool::Terminal]),
             hidden_entries: BTreeSet::from([MenuPart::Root]),
             typing: Typing::Jump,
+            complete_files: true,
             packing: Packing::TarZst,
             actions: vec![Action {
                 name: "Resize".to_owned(),
