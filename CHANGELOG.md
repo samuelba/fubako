@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.4.0](https://github.com/samuelba/fubako/compare/v0.3.0...v0.4.0) (2027-01-01)
+
+
+### Features
+
+* add a banner to the trash and restore files to any folder (@samuelba) ([176944d](https://github.com/samuelba/fubako/commit/176944d342c47a488b23a54d9ed4caf94a457453))
+
+
+### Bug Fixes
+
+* **deps:** update zbus to 6.12.0 (@samuelba) ([d15d721](https://github.com/samuelba/fubako/commit/d15d72128dc296fa7d9e9616e93fe4e1c1f0706c))
+
 ## [0.3.0](https://github.com/samuelba/fubako/compare/v0.2.0...v0.3.0) (2026-12-31)
 
 
