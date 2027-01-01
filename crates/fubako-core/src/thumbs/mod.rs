@@ -13,6 +13,7 @@ use gio::prelude::*;
 
 use crate::Entry;
 pub use apart::{DRAW, draw_here};
+pub use appimage::TYPE as APPIMAGE;
 use makers::Makers;
 use store::Store;
 

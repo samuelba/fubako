@@ -10,6 +10,7 @@ use iced::keyboard::key::{Code, Named, Physical};
 use super::super::archives::Secret;
 use super::super::files::Event;
 use super::super::jobs::{self, Job, Question};
+use super::super::opening::Runs;
 use super::super::preview::{demo, in_trash};
 use super::*;
 use crate::app::folder::tests::entry;
@@ -231,9 +232,11 @@ async fn a_program_is_only_run_after_asking() {
     let mut app = app();
     select(&mut app, &["setup.sh"]);
     let entry = Box::new(app.tab().folder.selection()[0].clone());
-    let _ = app.update(Message::CanRun(entry.clone(), false));
-    assert!(app.prompt.is_none());
-    let _ = app.update(Message::CanRun(entry, true));
+    for runs in [Runs::Never, Runs::AtOnce] {
+        let _ = app.update(Message::CanRun(entry.clone(), runs));
+        assert!(app.prompt.is_none());
+    }
+    let _ = app.update(Message::CanRun(entry, Runs::Asked));
     assert!(matches!(app.prompt, Some(Prompt::Run(_))));
     named(&mut app, Named::Enter);
     assert!(app.prompt.is_some(), "Enter may be hit by mistake");

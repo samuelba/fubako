@@ -64,8 +64,9 @@ pub fn trust(file: &Path, identity: Identity) -> Result<()> {
     details::change_mode(&Location::local(file), identity, 0o100, 0o100)
 }
 
-/// Whether the launcher at `path` is marked as a program, or was installed for all users.
-pub(crate) fn is_trusted(path: &Path) -> bool {
+/// Whether the launcher or `AppImage` at `path` is marked as a program, or was installed for all
+/// users.
+pub fn is_trusted(path: &Path) -> bool {
     let runs = std::fs::metadata(path).is_ok_and(|it| it.is_file() && it.mode() & 0o111 != 0);
     (runs && keeps_modes(path)) || is_installed(path)
 }

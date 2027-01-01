@@ -321,7 +321,7 @@ pub enum Message {
     OpenIn(String, String, Vec<Location>),
     OpenWindow(Location),
     /// Whether a file that is to be opened is a program.
-    CanRun(Box<Entry>, bool),
+    CanRun(Box<Entry>, opening::Runs),
     /// What opening a desktop file leads to.
     Launcher(Box<Entry>, Result<Look, Error>),
     LauncherIcons(icons::Found),

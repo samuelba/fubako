@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use fubako_core::details::Identity;
 use fubako_core::launcher::{self, Look};
-use fubako_core::{Entry, Error, Location, apps};
+use fubako_core::{Entry, Error, Location, apps, thumbs};
 use iced::{Task, window};
 
 use super::prompt::Prompt;
@@ -20,16 +20,29 @@ use crate::work;
 /// The most files and folders opened at once.
 pub(super) const MOST_OPENED: usize = 20;
 
+/// Whether opening a file runs it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Runs {
+    Never,
+    Asked,
+    AtOnce,
+}
+
 impl App {
     /// The messages of files being opened and programs being started.
     pub(super) fn update_launches(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::OpenIn(id, name, files) => return self.open_in(id, name, files, None),
             Message::OpenWindow(folder) => return self.open_window(&folder),
-            Message::CanRun(entry, true) => {
+            Message::CanRun(entry, Runs::Asked) => {
                 self.show_prompt(Prompt::Run(entry));
             }
-            Message::CanRun(entry, false) => return self.open_file(entry.destination().clone()),
+            Message::CanRun(entry, Runs::AtOnce) => {
+                return self.start_program(entry.destination(), false);
+            }
+            Message::CanRun(entry, Runs::Never) => {
+                return self.open_file(entry.destination().clone());
+            }
             Message::Launcher(entry, look) => return self.launcher_found(entry, look),
             Message::Launched(name, Err(error)) => {
                 return self.toast(format!("{name} could not be opened: {error}"));
@@ -267,14 +280,25 @@ fn may_run(entry: &Entry) -> bool {
         && gio::content_type_can_be_executable(&entry.content_type)
 }
 
-/// Text is a program only if it says what runs it. On some disks all files are marked as programs.
 fn ask_whether_it_runs(entry: Box<Entry>) -> Task<Message> {
     let file = entry.destination().path().map(ToOwned::to_owned);
-    let is_text = gio::content_type_is_a(&entry.content_type, "text/plain");
-    let runs = work::run(move || !is_text || file.is_some_and(|path| starts_a_script(&path)));
+    let kind = Arc::clone(&entry.content_type);
+    let runs = work::run(move || file.map_or(Runs::Never, |path| how_it_runs(&path, &kind)));
     Task::perform(runs, move |runs| {
-        Message::CanRun(entry.clone(), runs.unwrap_or(false))
+        Message::CanRun(entry.clone(), runs.unwrap_or(Runs::Never))
     })
+}
+
+/// Text is a program only if it says what runs it. An `AppImage` is nothing but a program, and is
+/// not marked as one until the user does so. On some disks all files are marked as programs.
+fn how_it_runs(path: &Path, content_type: &str) -> Runs {
+    if content_type == thumbs::APPIMAGE && launcher::is_trusted(path) {
+        Runs::AtOnce
+    } else if gio::content_type_is_a(content_type, "text/plain") && !starts_a_script(path) {
+        Runs::Never
+    } else {
+        Runs::Asked
+    }
 }
 
 fn starts_a_script(path: &std::path::Path) -> bool {
@@ -286,7 +310,29 @@ fn starts_a_script(path: &std::path::Path) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::fs::Permissions;
+    use std::os::unix::fs::PermissionsExt as _;
+
     use super::*;
+
+    #[test]
+    fn only_trusted_appimages_run_without_asking() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("file");
+        std::fs::write(&file, "#!/bin/sh\n").unwrap();
+        for (mode, kind, runs) in [
+            (0o755, thumbs::APPIMAGE, Runs::AtOnce),
+            (0o644, thumbs::APPIMAGE, Runs::Asked),
+            (0o755, "application/x-executable", Runs::Asked),
+            (0o755, "application/x-shellscript", Runs::Asked),
+            (0o755, "text/plain", Runs::Asked),
+        ] {
+            std::fs::set_permissions(&file, Permissions::from_mode(mode)).unwrap();
+            assert_eq!(how_it_runs(&file, kind), runs, "{mode:o} {kind}");
+        }
+        std::fs::write(&file, "notes").unwrap();
+        assert_eq!(how_it_runs(&file, "text/plain"), Runs::Never);
+    }
 
     #[test]
     fn a_script_says_what_runs_it() {

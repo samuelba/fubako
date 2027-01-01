@@ -1,4 +1,4 @@
-//! Asks what to do with a file that can be run. It is never run without asking.
+//! Asks what to do with a file that can be run. Only trusted `AppImages` run without asking.
 
 use fubako_core::Entry;
 use fubako_core::entry::{describe, plain};
