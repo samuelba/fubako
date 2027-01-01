@@ -6,20 +6,22 @@ use std::sync::LazyLock;
 use fubako_ui::icon::Icon;
 use fubako_ui::{Palette, space, widget};
 use iced::widget::{
-    Column, Row, Space, button, column, container, row, svg, text, text_input, toggler,
+    Column, Row, Space, button, column, container, row, scrollable, svg, text, text_input, toggler,
 };
-use iced::{Alignment, Color, Element, Length};
+use iced::{Alignment, Color, Element, Length, Padding};
 
 use super::{Draft, Edit, Panel, Section, Standing, command_field, name_field, objection};
 use crate::app::keys::Command;
 use crate::app::release::Step;
 use crate::app::{App, Message, style};
 use crate::desktop::terminal::Terminal;
-use crate::storage::settings::{Appearance, For, Tool, Typing};
+use crate::storage::settings::{Appearance, For, MenuPart, Tool, Typing};
 
 const NAVIGATION: f32 = 150.0;
 /// So that the dialog keeps its size from one section to the next.
 const HEIGHT: f32 = 380.0;
+/// What is left of it under the heading, for a list that scrolls.
+const LIST: f32 = 340.0;
 
 impl Section {
     const ALL: [Self; 8] = [
@@ -103,6 +105,23 @@ impl<F: Fn(Edit) -> Message + Copy + 'static> Look<F> {
             .spacing(space::L)
             .align_y(Alignment::Center)
             .into()
+    }
+
+    /// A button or an entry that is shown or not.
+    fn part<'a>(
+        self,
+        icon: Icon,
+        name: &'a str,
+        shown: bool,
+        edit: impl Fn(bool) -> Edit + 'a,
+    ) -> Element<'a, Message> {
+        row![
+            style::icon(icon, 16.0, self.palette.muted),
+            self.switch(name, "", shown, Some(edit)),
+        ]
+        .spacing(space::M)
+        .align_y(Alignment::Center)
+        .into()
     }
 
     /// One of a few.
@@ -275,14 +294,9 @@ impl App {
     {
         let tools = Tool::ALL.map(|tool| {
             let shown = !self.settings.hidden_tools.contains(&tool);
-            let edit = move |on| Edit::Tool(tool, on);
-            row![
-                style::icon(tool.icon(), 16.0, look.palette.muted),
-                look.switch(tool.name(), "", shown, Some(edit)),
-            ]
-            .spacing(space::M)
-            .align_y(Alignment::Center)
-            .into()
+            look.part(tool.icon(), tool.name(), shown, move |on| {
+                Edit::Tool(tool, on)
+            })
         });
         column![
             look.words(
@@ -445,7 +459,7 @@ impl App {
             list = list.push(row![change, remove].align_y(Alignment::Center));
         }
         let new = send(Edit::Action(None));
-        column![
+        let own = column![
             look.words(
                 "Your own entries",
                 "Each starts a program with the files that are selected."
@@ -453,8 +467,31 @@ impl App {
             list,
             widget::secondary_button("Add an Entry", palette, new),
         ]
-        .spacing(space::M)
-        .into()
+        .spacing(space::M);
+        let parts = MenuPart::ALL.map(|part| {
+            let shown = !self.settings.hidden_entries.contains(&part);
+            look.part(part.icon(), part.name(), shown, move |on| {
+                Edit::MenuPart(part, on)
+            })
+        });
+        let parts = column![
+            look.words(
+                "Entries to show",
+                "Where they make sense. Their keys work also without them."
+            ),
+            Column::with_children(parts).spacing(space::M),
+        ]
+        .spacing(space::L);
+        // The scrollbar is beside the switches, not over them.
+        let all = column![own, parts]
+            .spacing(space::XL)
+            .padding(Padding::default().right(space::M));
+        scrollable(all)
+            .width(Length::Fill)
+            .height(LIST)
+            .direction(style::down())
+            .style(style::steady_scroller(palette))
+            .into()
     }
 
     fn about<F>(&self, look: Look<F>) -> Element<'_, Message>

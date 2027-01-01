@@ -5,13 +5,14 @@ use iced::keyboard::Key;
 use iced::keyboard::key::Named;
 
 use super::contents::{self, Facts, Root};
+use super::parts;
 use super::{Does, Entry, Event, Item, Level, Menu, Then};
 use crate::app::Message;
 use crate::app::folder::tests::entry;
 use crate::app::keys::Command;
 use crate::app::opening::Runnable;
 use crate::app::programs::Program;
-use crate::storage::settings::{Action, For};
+use crate::storage::settings::{Action, For, MenuPart};
 use crate::storage::views::View;
 
 fn item(label: &str, does: Does) -> Item {
@@ -20,6 +21,7 @@ fn item(label: &str, does: Does) -> Item {
         program: None,
         label: label.to_owned(),
         command: None,
+        part: None,
         keys: String::new(),
         does,
     })
@@ -244,6 +246,125 @@ fn files_can_go_to_any_folder() {
     let items = contents::for_files(&[&pointer], &facts);
     assert!(labels(&items).contains(&"Copy to…"));
     assert!(!labels(&items).contains(&"Move to…"), "it is elsewhere");
+}
+
+/// The labels, with `-` for lines.
+fn outline(items: &[Item]) -> Vec<&str> {
+    let label = |item: &Item| item.entry().map(|entry| entry.label.clone());
+    assert!(items.iter().all(|item| label(item).as_deref() != Some("-")));
+    items
+        .iter()
+        .map(|item| item.entry().map_or("-", |entry| entry.label.as_str()))
+        .collect()
+}
+
+#[test]
+fn what_is_hidden_is_left_out_with_its_lines() {
+    let here = Location::local("/srv");
+    let (file, folder) = (entry(&here, "a.txt"), entry(&here, "b/"));
+    let action = Action {
+        name: "Duplicate".to_owned(),
+        command: "true {files}".to_owned(),
+        ..Action::default()
+    };
+    let own = [action];
+    let mut facts = facts(&here, &own);
+    facts.runs = Some(Runnable::Script);
+    facts.across = Some(true);
+    let all = MenuPart::ALL.into();
+    let bare = |items| parts::without(items, &all);
+    assert_eq!(
+        outline(&bare(contents::for_files(&[&file], &facts))),
+        [
+            "Open",
+            "-",
+            "Cut",
+            "Copy",
+            "-",
+            "Rename…",
+            "-",
+            "Duplicate",
+            "-",
+            "Move to Trash",
+            "Properties",
+        ],
+        "an own entry stays, whatever its name"
+    );
+    facts.actions = &[];
+    facts.can_paste = false;
+    assert_eq!(
+        outline(&bare(contents::for_step(&here, &facts))),
+        ["Open", "-", "Paste into Folder", "-", "Properties"]
+    );
+    assert_eq!(
+        outline(&bare(contents::for_place(&here, true, None))),
+        ["Open", "-", "Remove Bookmark"],
+        "it can be removed only there"
+    );
+    facts.root = Root::Missing;
+    let items = bare(contents::for_folder(&facts, true));
+    assert_eq!(
+        outline(&items),
+        [
+            "New Folder",
+            "New File",
+            "-",
+            "Paste",
+            "Select All",
+            "-",
+            "Properties"
+        ]
+    );
+    let items = contents::for_files(&[&folder], &facts);
+    let same = parts::without(items.clone(), &[].into());
+    assert_eq!(outline(&same), outline(&items));
+}
+
+#[test]
+fn what_undoes_something_is_never_hidden() {
+    let here = Location::local("/srv");
+    let mut folder = entry(&here, "b/");
+    folder.pinned = true;
+    let facts = Facts {
+        favorite: true,
+        bookmarked: true,
+        ..facts(&here, &[])
+    };
+    let items = contents::for_files(&[&folder], &facts);
+    let items = parts::without(items, &MenuPart::ALL.into());
+    for label in ["Unpin", "Remove from Favorites", "Remove Bookmark"] {
+        assert!(labels(&items).contains(&label), "{label}");
+    }
+}
+
+#[test]
+fn every_part_is_in_a_menu() {
+    use crate::app::sync::{Spot, Synced, tests::folder as synced};
+    let here = Location::local("/srv");
+    let (spot, srv) = (
+        Spot {
+            folder: "srv".to_owned(),
+            place: String::new(),
+        },
+        synced("srv", std::path::Path::new("/srv")),
+    );
+    let facts = Facts {
+        runs: Some(Runnable::Script),
+        across: Some(true),
+        synced: Some(Synced {
+            folder: &srv,
+            spot: &spot,
+        }),
+        ..facts(&here, &[])
+    };
+    let folder = entry(&here, "b/");
+    let menus = [
+        contents::for_files(&[&folder], &facts),
+        contents::for_folder(&facts, false),
+    ];
+    let entries = menus.iter().flatten().filter_map(Item::entry);
+    let found: std::collections::BTreeSet<_> = entries.filter_map(|entry| entry.part).collect();
+    assert!(found.iter().eq(&MenuPart::ALL), "{found:?}");
 }
 
 #[test]

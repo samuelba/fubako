@@ -19,6 +19,7 @@ use super::changes::Confirm;
 use super::jobs::{Purpose, Work};
 use super::keys::Command;
 use super::menu::contents::{self, Facts, Root};
+use super::menu::parts;
 use super::menu::{self, Item, Menu, Then};
 use super::opening::{self, Runnable};
 use super::programs::{self, Program};
@@ -328,10 +329,11 @@ impl App {
         self.menus += 1;
     }
 
-    /// Those of the entries that this window can do, with their keys.
+    /// Those of the entries that are wanted and that this window can do, with their keys.
     fn possible(&self, items: Vec<Item>) -> Vec<Item> {
         let items = items.into_iter();
         let items = items.map(|item| item.with_keys(&self.bindings)).collect();
+        let items = parts::without(items, &self.settings.hidden_entries);
         if self.choosing.is_some() {
             contents::without_panes(items)
         } else {

@@ -132,9 +132,23 @@ pub fn down() -> scrollable::Direction {
 
 /// The look of that bar, which shows only while the pointer is there.
 pub fn scroller(palette: Palette) -> impl Fn(&Theme, scrollable::Status) -> scrollable::Style {
+    scroller_at_rest(palette, 0.0)
+}
+
+/// The same for a list that may not look as if it went on.
+pub fn steady_scroller(
+    palette: Palette,
+) -> impl Fn(&Theme, scrollable::Status) -> scrollable::Style {
+    scroller_at_rest(palette, 0.2)
+}
+
+fn scroller_at_rest(
+    palette: Palette,
+    rest: f32,
+) -> impl Fn(&Theme, scrollable::Status) -> scrollable::Style {
     move |theme, status| {
         let strength = match status {
-            scrollable::Status::Active { .. } => 0.0,
+            scrollable::Status::Active { .. } => rest,
             scrollable::Status::Hovered { .. } => 0.28,
             scrollable::Status::Dragged { .. } => 0.55,
         };

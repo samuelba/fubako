@@ -97,6 +97,7 @@ no answer. When there is one, a notice offers
 | **Permissions** | A lock marks what you can read but not change among files that are yours to change, and a cross what you cannot even read. |
 | **Terminal** | F4 or the button in the toolbar opens yours in the folder: Dropshade, COSMIC Terminal, Ptyxis, GNOME Terminal, Konsole, Ghostty, Kitty, Alacritty, WezTerm or a command of your own. |
 | **Root** | **Open as Root** opens the folder in a tab with a warning, after asking for the password. The window itself never runs as root. |
+| **Context menu** | Hide the entries you do not need, such as **Open as Root** or **Make Link**, in the settings under **Context Menu**. Their keys still work. |
 | **Your own entries** | Add programs to the context menu, for certain kinds of files if you wish. They start without a shell, and commands that hand a file name to one, such as `sh -c {file}`, are refused. |
 
 Bookmarks are shared with Nemo, Nautilus and the file dialogs of GTK. Those for folders that are

@@ -43,6 +43,8 @@ pub struct Settings {
     pub packing: Packing,
     /// The user's own entries in the context menu.
     pub actions: Vec<Action>,
+    /// Fubako's entries that are left out of context menus.
+    pub hidden_entries: BTreeSet<MenuPart>,
     /// The keys of the commands that do not have the usual ones, by their names.
     pub shortcuts: BTreeMap<String, Vec<String>>,
     /// The addresses of the servers used last, without passwords.
@@ -72,6 +74,7 @@ impl Default for Settings {
             terminal: Terminal::default(),
             packing: Packing::default(),
             actions: Vec::new(),
+            hidden_entries: BTreeSet::new(),
             shortcuts: BTreeMap::new(),
             servers: Vec::new(),
             daily_look: true,
@@ -144,6 +147,60 @@ impl Packing {
     pub fn can_be_locked(self) -> bool {
         matches!(self, Self::Zip | Self::Seven)
     }
+}
+
+/// What can be left out of context menus. The entries that are always there are the basic ones, and
+/// those that only show where they are needed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum MenuPart {
+    Run,
+    RunInTerminal,
+    OpenInEditor,
+    NewTab,
+    OtherPane,
+    NewWindow,
+    OpenWith,
+    Terminal,
+    Root,
+    CopyPath,
+    Across,
+    SendTo,
+    Duplicate,
+    MakeLink,
+    Compress,
+    Syncthing,
+    Pin,
+    Favorite,
+    Bookmark,
+    View,
+    SortBy,
+}
+
+impl MenuPart {
+    /// In their order from top to bottom.
+    pub const ALL: [Self; 21] = [
+        Self::Run,
+        Self::RunInTerminal,
+        Self::OpenInEditor,
+        Self::NewTab,
+        Self::OtherPane,
+        Self::NewWindow,
+        Self::OpenWith,
+        Self::Terminal,
+        Self::Root,
+        Self::CopyPath,
+        Self::Across,
+        Self::SendTo,
+        Self::Duplicate,
+        Self::MakeLink,
+        Self::Compress,
+        Self::Syncthing,
+        Self::Pin,
+        Self::Favorite,
+        Self::Bookmark,
+        Self::View,
+        Self::SortBy,
+    ];
 }
 
 /// An entry of the context menu that starts a program.
@@ -305,6 +362,7 @@ mod tests {
         let settings = Settings {
             appearance: Appearance::Light,
             hidden_tools: BTreeSet::from([Tool::NewTab, Tool::Terminal]),
+            hidden_entries: BTreeSet::from([MenuPart::Root]),
             typing: Typing::Jump,
             packing: Packing::TarZst,
             actions: vec![Action {

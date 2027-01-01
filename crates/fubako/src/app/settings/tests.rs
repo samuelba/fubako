@@ -50,6 +50,23 @@ async fn buttons_leave_the_toolbar_and_come_back() {
 }
 
 #[tokio::test]
+async fn entries_leave_the_context_menu_and_come_back() {
+    use crate::app::menu::contents::OPEN_WITH;
+    let mut app = open();
+    let has = |app: &mut App| {
+        app.tab_mut().folder.select_all();
+        let _ = app.open_menu(iced::Point::ORIGIN, false);
+        let menu = app.menu.take().unwrap();
+        format!("{:?}", menu.items()).contains(OPEN_WITH)
+    };
+    assert!(has(&mut app));
+    edit(&mut app, Edit::MenuPart(MenuPart::OpenWith, false));
+    assert!(!has(&mut app));
+    edit(&mut app, Edit::MenuPart(MenuPart::OpenWith, true));
+    assert!(has(&mut app));
+}
+
+#[tokio::test]
 async fn an_own_terminal_counts_once_its_command_works() {
     let mut app = open();
     let own = |line: &str| Terminal::Custom(line.to_owned());
