@@ -106,6 +106,16 @@ impl Properties {
         Task::batch(tasks)
     }
 
+    /// The checksum, which is shown as copied from now on.
+    pub fn copy_sum(&mut self) -> Option<String> {
+        let (Sum::Known(sum) | Sum::Copied(sum)) = &self.sum else {
+            return None;
+        };
+        let sum = sum.clone();
+        self.sum = Sum::Copied(sum.clone());
+        Some(sum)
+    }
+
     pub fn update(&mut self, event: Event) -> Task<Event> {
         match event {
             Event::Entry(Ok(entry)) => {
@@ -126,12 +136,6 @@ impl Properties {
             Event::SumDone(Err(error)) => {
                 self.sum = Sum::Unasked;
                 self.error = Some(error.to_string());
-            }
-            Event::CopySum => {
-                if let Sum::Known(sum) | Sum::Copied(sum) = std::mem::take(&mut self.sum) {
-                    self.sum = Sum::Copied(sum.clone());
-                    return iced::clipboard::write(sum);
-                }
             }
             Event::Details(Ok(details)) => {
                 let before = self.details.as_ref().map(|details| details.identity);

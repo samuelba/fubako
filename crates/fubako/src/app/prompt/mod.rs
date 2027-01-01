@@ -120,6 +120,10 @@ impl App {
                 let task = programs.update(event);
                 return task.map(move |event| Message::Prompt(number, event));
             }
+            (Prompt::Properties(properties), Event::CopySum) => {
+                let sum = properties.copy_sum();
+                return sum.map_or_else(Task::none, |sum| self.copy_text(sum));
+            }
             (Prompt::Properties(properties), event) => {
                 let task = properties.update(event);
                 return task.map(move |event| Message::Prompt(number, event));

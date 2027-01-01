@@ -98,6 +98,8 @@ no answer. When there is one, a notice offers
 Bookmarks are shared with Nemo, Nautilus and the file dialogs of GTK. Those for folders that are
 under Places anyway, as Nemo makes them, are left in that file but not listed again. Drag
 bookmarks to put them in another order. Copy, cut and drag files to and from other programs.
+What you copied stays on the clipboard after the window closes. On GNOME that goes for text only,
+such as paths, not for files.
 
 ![Two panes in the light scheme: icons on the left, a list on the right with the context menu of a document](docs/screenshots/panes.webp)
 

@@ -18,7 +18,7 @@ enum Role<'a, Message> {
     Zone(bool, Box<dyn Fn(bool) -> Message + 'a>),
     /// Tells where in the window the right button is pressed.
     Menu(Box<dyn Fn(Point) -> Message + 'a>),
-    /// Lets text fields paste through this device.
+    /// Lets text fields copy and paste through this device.
     Pasting(Option<&'a Device>),
 }
 
@@ -62,8 +62,9 @@ pub fn menus<'a, Message: 'a>(
     })
 }
 
-/// `content` whose text fields read the clipboard through `device`. GNOME tells only the newest
-/// device of a program what is on the clipboard, and that is not the one iced has.
+/// `content` whose text fields use the clipboard through `device`. GNOME tells only the newest
+/// device of a program what is on the clipboard, and that is not the one iced has. What iced copies
+/// is gone once the window closes.
 pub fn pasting<'a, Message: 'a>(
     content: impl Into<Element<'a, Message>>,
     device: Option<&'a Device>,
@@ -87,7 +88,11 @@ impl Clipboard for Pasting<'_> {
     }
 
     fn write(&mut self, kind: clipboard::Kind, contents: String) {
-        self.usual.write(kind, contents);
+        let device = self.device.filter(|_| kind == clipboard::Kind::Standard);
+        let copied = device.is_some_and(|device| device.copy_text(contents.clone()).is_ok());
+        if !copied {
+            self.usual.write(kind, contents);
+        }
     }
 }
 

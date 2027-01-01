@@ -31,12 +31,18 @@ pub fn windows(locations: &[Location]) -> std::io::Result<()> {
     spawn(command)
 }
 
-/// Starts `command` without waiting for it, and reaps it once it ends. It gets no pipes of
-/// Fubako's, which a reader would wait on, and a session of its own. Ctrl+C in the terminal
-/// Fubako runs in leaves it be, and a shell it starts is not stopped for reading that terminal.
-pub fn spawn(mut command: Command) -> std::io::Result<()> {
+/// Starts `command` without waiting for it or giving it input, and reaps it once it ends. It gets
+/// no pipes of Fubako's, which a reader would wait on, and a session of its own. Ctrl+C in the
+/// terminal Fubako runs in leaves it be, and a shell it starts is not stopped for reading that
+/// terminal.
+pub fn spawn(command: Command) -> std::io::Result<()> {
+    spawn_reading(command, Stdio::null())
+}
+
+/// As [`spawn`], with this `input`.
+pub fn spawn_reading(mut command: Command, input: impl Into<Stdio>) -> std::io::Result<()> {
     command
-        .stdin(Stdio::null())
+        .stdin(input)
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     in_own_session(&mut command);

@@ -380,7 +380,7 @@ impl App {
             [_] => "The path is copied".to_owned(),
             _ => format!("{} paths are copied", paths.len()),
         };
-        Task::batch([iced::clipboard::write(paths.join("\n")), self.toast(words)])
+        Task::batch([self.toast(words), self.copy_text(paths.join("\n"))])
     }
 
     pub(super) fn show_properties(&mut self, files: Vec<Location>) -> Task<Message> {

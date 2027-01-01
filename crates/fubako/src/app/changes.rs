@@ -386,6 +386,7 @@ impl App {
         self.save_views()();
         self.drag = None;
         if let Some(device) = self.device.take() {
+            device.leave_copied();
             device.close();
         }
         window::close(id)
@@ -440,6 +441,16 @@ impl App {
         };
         self.copied = Some(copied);
         self.toast(words)
+    }
+
+    pub(super) fn copy_text(&mut self, text: String) -> Task<Message> {
+        let Some(device) = &self.device else {
+            return iced::clipboard::write(text);
+        };
+        if let Err(error) = device.copy_text(text) {
+            return self.toast(format!("Nothing was copied: {error}"));
+        }
+        Task::none()
     }
 
     fn forget_cut(&mut self) {

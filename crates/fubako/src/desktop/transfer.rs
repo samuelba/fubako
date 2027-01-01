@@ -48,6 +48,7 @@ use wayland_protocols::xdg::activation::v1::client::xdg_activation_v1::XdgActiva
 
 pub use token::Pending;
 
+use super::hold::{self, Offered};
 use super::uri_list::{self, Copied, GNOME_COPIED, KDE_CUT, URI_LIST};
 use super::wayland;
 
@@ -137,8 +138,39 @@ impl std::fmt::Debug for Device {
     }
 }
 
-/// Bytes by the types they are offered as.
-type Offered = Arc<Vec<(String, Vec<u8>)>>;
+/// What this window put on the clipboard.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Own {
+    Files(Copied),
+    Text(String),
+}
+
+impl Own {
+    fn as_text(&self) -> String {
+        match self {
+            Self::Files(copied) => copied.as_text(),
+            Self::Text(text) => text.clone(),
+        }
+    }
+
+    fn offered(&self) -> Offered {
+        let mut offered = Vec::new();
+        if let Self::Files(copied) = self {
+            offered.push((GNOME_COPIED, copied.write_gnome()));
+            offered.push((URI_LIST, uri_list::write(&copied.files)));
+            if copied.cut {
+                offered.push((KDE_CUT, "1".to_owned()));
+            }
+        }
+        for kind in ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain"] {
+            offered.push((kind, self.as_text()));
+        }
+        let owned = offered
+            .into_iter()
+            .map(|(kind, text)| (kind.to_owned(), text));
+        Arc::new(owned.collect())
+    }
+}
 
 struct Shared {
     connection: Connection,
@@ -151,7 +183,9 @@ struct Shared {
     /// What is on the clipboard, with the types it is offered as.
     selection: Option<(WlDataOffer, Vec<String>)>,
     /// What this window put on the clipboard, until something else is copied.
-    own: Option<(WlDataSource, Copied)>,
+    own: Option<(WlDataSource, Own)>,
+    /// What was copied can be left to a process without a window.
+    can_leave: bool,
     /// The serial of the window's latest input.
     serial: Option<u32>,
     /// The serial of the button held down in the window.
@@ -324,15 +358,9 @@ impl Device {
         let copied = Copied { files, cut: false };
         let mark = mark();
         let offered: Offered = Arc::new(vec![
-            (
-                URI_LIST.to_owned(),
-                uri_list::write(&copied.files).into_bytes(),
-            ),
-            (
-                "text/plain;charset=utf-8".to_owned(),
-                copied.as_text().into_bytes(),
-            ),
-            (mark.clone(), Vec::new()),
+            (URI_LIST.to_owned(), uri_list::write(&copied.files)),
+            ("text/plain;charset=utf-8".to_owned(), copied.as_text()),
+            (mark.clone(), String::new()),
         ]);
         let source = manager.create_data_source(&shared.handle, Arc::clone(&offered));
         for (kind, _) in offered.iter() {
@@ -396,37 +424,43 @@ impl Device {
         }
     }
 
-    /// Puts files on the clipboard, for as long as the window is open. The window must have the
-    /// keyboard.
+    /// Puts files on the clipboard. The window must have the keyboard.
     pub fn copy(&self, copied: Copied) -> Result<(), String> {
+        self.put(Own::Files(copied))
+    }
+
+    /// Puts text on the clipboard, as [`Self::copy`] does files.
+    pub fn copy_text(&self, text: String) -> Result<(), String> {
+        self.put(Own::Text(text))
+    }
+
+    /// Keeps what this window copied on the clipboard after it closed, where the compositor lets
+    /// it. To be called before it closes.
+    pub fn leave_copied(&self) {
+        let shared = self.lock();
+        let Some((_, own)) = shared.own.as_ref().filter(|_| shared.can_leave) else {
+            return;
+        };
+        if let Err(error) = hold::leave(&own.offered()) {
+            tracing::warn!(%error, "what was copied is gone with the window");
+        }
+    }
+
+    fn put(&self, own: Own) -> Result<(), String> {
         let mut shared = self.lock();
         let manager = shared
             .manager
             .as_ref()
             .ok_or("the compositor has no clipboard")?;
         let serial = shared.serial.ok_or("the window has had no input yet")?;
-        let text = copied.as_text().into_bytes();
-        let mut offered = vec![
-            (GNOME_COPIED, copied.write_gnome().into_bytes()),
-            (URI_LIST, uri_list::write(&copied.files).into_bytes()),
-            ("text/plain;charset=utf-8", text.clone()),
-            ("UTF8_STRING", text.clone()),
-            ("text/plain", text),
-        ];
-        if copied.cut {
-            offered.push((KDE_CUT, b"1".to_vec()));
-        }
-        let owned = offered
-            .into_iter()
-            .map(|(kind, bytes)| (kind.to_owned(), bytes));
-        let offered: Offered = Arc::new(owned.collect());
+        let offered = own.offered();
         let source = manager.create_data_source(&shared.handle, Arc::clone(&offered));
         for (kind, _) in offered.iter() {
             source.offer(kind.clone());
         }
         shared.device()?.set_selection(Some(&source), serial);
         shared.flush()?;
-        shared.own = Some((source, copied));
+        shared.own = Some((source, own));
         Ok(())
     }
 
@@ -446,8 +480,10 @@ impl Device {
     /// Asks for the files on the clipboard.
     pub fn paste(&self) -> Pasted {
         let shared = self.lock();
-        if let Some((_, copied)) = &shared.own {
-            return Pasted::Own(copied.clone());
+        match &shared.own {
+            Some((_, Own::Files(copied))) => return Pasted::Own(Some(copied.clone())),
+            Some((_, Own::Text(_))) => return Pasted::Own(None),
+            None => {}
         }
         let ask = |kind: &str| {
             let (offer, types) = shared.selection.as_ref()?;
@@ -468,8 +504,8 @@ impl Device {
     pub fn paste_text(&self) -> Option<String> {
         let asked = {
             let shared = self.lock();
-            if let Some((_, copied)) = &shared.own {
-                return Some(copied.as_text());
+            if let Some((_, own)) = &shared.own {
+                return Some(own.as_text());
             }
             let (offer, types) = shared.selection.as_ref()?;
             request(&shared.connection, offer, text_type(types)?).ok()?
@@ -491,7 +527,7 @@ impl Device {
     /// The files this window cut, which show dimmed until they are pasted.
     pub fn cut_files(&self) -> Vec<Location> {
         match &self.lock().own {
-            Some((_, copied)) if copied.cut => copied.files.clone(),
+            Some((_, Own::Files(copied))) if copied.cut => copied.files.clone(),
             _ => Vec::new(),
         }
     }
@@ -561,6 +597,7 @@ fn listen(
         seats: Vec::new(),
         selection: None,
         own: None,
+        can_leave: false,
         serial: None,
         pressed: None,
         over: None,
@@ -746,7 +783,8 @@ impl State {
 /// device, so reading it may take longer than the window is there.
 #[derive(Debug)]
 pub enum Pasted {
-    Own(Copied),
+    /// From this window; `None` when that is no files.
+    Own(Option<Copied>),
     Sent {
         gnome: Option<File>,
         list: Option<File>,
@@ -758,7 +796,7 @@ impl Pasted {
     /// Blocks until the source has sent all of it.
     pub fn read(self) -> Option<Copied> {
         let (gnome, list, cut) = match self {
-            Self::Own(copied) => return Some(copied),
+            Self::Own(copied) => return copied,
             Self::Sent { gnome, list, cut } => (gnome, list, cut),
         };
         let read = |pipe: Option<File>| {
@@ -853,6 +891,7 @@ impl Dispatch<WlRegistry, ()> for State {
             "xdg_activation_v1" => {
                 shared.activation = Some(registry.bind(name, 1, handle, ()));
             }
+            interface if hold::is_manager(interface) => shared.can_leave = true,
             "wl_seat" => shared.seats.push(Seat {
                 proxy: registry.bind(name, 1, handle, ()),
                 device: None,
@@ -956,23 +995,7 @@ impl Dispatch<WlDataSource, Offered> for State {
     ) {
         match event {
             wl_data_source::Event::Send { mime_type, fd } => {
-                let offered = Arc::clone(offered);
-                // A reader as slow as it likes must not hold up the queue.
-                let spawned = std::thread::Builder::new()
-                    .name("fubako-copy".into())
-                    .spawn(move || {
-                        use std::io::Write as _;
-                        let Some((_, bytes)) = offered.iter().find(|(kind, _)| *kind == mime_type)
-                        else {
-                            return;
-                        };
-                        if let Err(error) = std::fs::File::from(fd).write_all(bytes) {
-                            tracing::debug!(%error, "cannot hand over the files");
-                        }
-                    });
-                if let Err(error) = spawned {
-                    tracing::warn!(%error, "cannot hand over the files");
-                }
+                hold::send(offered, mime_type, fd);
             }
             wl_data_source::Event::Action {
                 dnd_action: WEnum::Value(action),
@@ -1144,6 +1167,26 @@ mod tests {
         drop(write);
         let bytes = read_all(std::fs::File::from(read)).unwrap();
         assert_eq!(bytes, b"file:///tmp/a.png\r\n");
+    }
+
+    #[test]
+    fn files_are_offered_as_text_too_and_text_not_as_files() {
+        let files = vec![Location::local("/tmp/a b")];
+        let kinds = |own: &Own| {
+            let offered = own.offered();
+            offered
+                .iter()
+                .map(|(kind, _)| kind.clone())
+                .collect::<Vec<_>>()
+        };
+        let cut = Own::Files(Copied { files, cut: true });
+        assert!(holds_files(&kinds(&cut)) && kinds(&cut).iter().any(|kind| kind == KDE_CUT));
+        let path = ("UTF8_STRING".to_owned(), "/tmp/a b".to_owned());
+        assert!(cut.offered().contains(&path));
+
+        let text = Own::Text("/tmp/a b".to_owned());
+        assert!(!holds_files(&kinds(&text)));
+        assert!(text.offered().contains(&path));
     }
 
     #[test]

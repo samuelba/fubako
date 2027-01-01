@@ -4,7 +4,7 @@ use clap::Parser as _;
 use fubako::chooser;
 use fubako::cli::{Cli, Request, What};
 use fubako::desktop::default::{self, Folders};
-use fubako::desktop::{activation, portal, service};
+use fubako::desktop::{activation, hold, portal, service};
 use fubako_core::{Location, thumbs};
 
 fn main() -> anyhow::Result<()> {
@@ -19,6 +19,9 @@ fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
     if cli.service {
         return service::run();
+    }
+    if cli.hold_clipboard {
+        return hold::run();
     }
     if let Some(Request::Default { what }) = cli.request {
         return folders(what);
