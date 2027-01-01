@@ -14,6 +14,7 @@ use fubako_ui::icon::Icon;
 
 use super::super::columns::Column;
 use super::super::keys::Command;
+use super::super::opening::Runnable;
 use super::super::programs::Program;
 use super::super::sync::{Event as Sync, Synced};
 use super::super::{Message, sidebar};
@@ -55,6 +56,8 @@ pub struct Facts<'a> {
     pub results: bool,
     /// Whether files can go to the other pane, if there is one.
     pub across: Option<bool>,
+    /// What the only file selected is, if it can be run.
+    pub runs: Option<Runnable>,
     /// Where the only file selected, or else the folder, is synced.
     pub synced: Option<Synced<'a>>,
     /// The program that syncs has a page to open.
@@ -190,9 +193,10 @@ pub fn for_files(files: &[&File], facts: &Facts<'_>) -> Vec<Item> {
     let archives = files.iter().all(|file| is_archive(file));
     let has = |present: bool, entry: Entry| present.then_some(entry);
     let into = folder.map(|folder| folder.destination().clone());
+    let [open, ways @ ..] = opening(files, listed || facts.results);
 
     Groups::default()
-        .with(opening(files, listed || facts.results))
+        .with([open].into_iter().chain(running(facts.runs)).chain(ways))
         .with([
             folder.map(|folder| terminal(folder.destination())),
             folder.and_then(|_| as_root(facts)),
@@ -215,6 +219,8 @@ pub fn for_files(files: &[&File], facts: &Facts<'_>) -> Vec<Item> {
                 let command = command(Icon::Right, "Move to Other Pane", Command::MoveAcross);
                 command.when(can)
             }),
+            Some(command(Icon::Copy, "Copy to…", Command::CopyTo)),
+            has(!listed, command(Icon::Right, "Move to…", Command::MoveTo)),
         ])
         .with([
             has(!listed, command(Icon::Edit, "Rename…", Command::Rename)),
@@ -302,6 +308,17 @@ fn opening(files: &[&File], listed: bool) -> [Option<Entry>; 6] {
     ]
 }
 
+/// What can be done with a program beside opening it.
+fn running(runs: Option<Runnable>) -> [Option<Entry>; 3] {
+    let in_terminal = "Run in Terminal";
+    [
+        runs.map(|_| command(Icon::Play, "Run", Command::Run)),
+        runs.map(|_| command(Icon::Terminal, in_terminal, Command::RunInTerminal)),
+        (runs == Some(Runnable::Script))
+            .then(|| command(Icon::Documents, "Open in Editor", Command::OpenInEditor)),
+    ]
+}
+
 fn in_trash(files: &[&File]) -> Vec<Item> {
     let known = files.iter().all(|file| file.trashed.is_some());
     Groups::default()
@@ -329,7 +346,7 @@ pub fn can_pin(folder: &Location) -> bool {
 }
 
 /// A folder that holds the files it shows.
-fn is_real(folder: &Location) -> bool {
+pub fn is_real(folder: &Location) -> bool {
     !folder.is_trash() && !folder.is_listing()
 }
 

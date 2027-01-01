@@ -146,6 +146,15 @@ impl App {
         let Some(into) = self.across().filter(|_| !stays) else {
             return Task::none();
         };
+        self.send(files, into, moving)
+    }
+
+    pub(super) fn send(
+        &mut self,
+        files: Vec<Location>,
+        into: Location,
+        moving: bool,
+    ) -> Task<Message> {
         let request = if moving {
             Request::Move { files, into }
         } else {

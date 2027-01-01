@@ -8,8 +8,8 @@ use iced::widget::space as gap;
 use iced::{Element, Length};
 
 use super::Event;
-use crate::app::Message;
 use crate::app::dialogs::dialog;
+use crate::app::{Message, opening};
 
 pub fn view<'a>(
     entry: &Entry,
@@ -21,7 +21,7 @@ pub fn view<'a>(
         widget::secondary_button("Cancel", palette, Message::Dismissed),
         gap().width(Length::Fill).into(),
     ];
-    if is_text(&entry.content_type) {
+    if opening::is_text(entry) {
         buttons.push(widget::secondary_button("Show", palette, send(Event::Show)));
     }
     buttons.push(widget::secondary_button(
@@ -48,8 +48,4 @@ pub fn view<'a>(
         buttons,
         palette,
     )
-}
-
-fn is_text(content_type: &str) -> bool {
-    gio::content_type_is_a(content_type, "text/plain")
 }

@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use fubako_core::apps;
 use fubako_core::ops::{Change, Request};
@@ -19,6 +20,7 @@ use super::jobs::{Purpose, Work};
 use super::keys::Command;
 use super::menu::contents::{self, Facts, Root};
 use super::menu::{self, Item, Menu, Then};
+use super::opening::{self, Runnable};
 use super::programs::{self, Program};
 use super::prompt::{self, Prompt, compress, open_with, properties::Properties};
 use super::tab::Way;
@@ -26,6 +28,9 @@ use super::{App, Message, columns, pathbar, sidebar};
 use crate::chooser::{Ask, What};
 use crate::desktop::terminal::{self, Words};
 use crate::work;
+
+/// How long a menu waits for the start of a file to be read.
+const READING: Duration = Duration::from_millis(100);
 
 /// What the entries of a menu were waiting for.
 #[derive(Debug, Clone)]
@@ -60,6 +65,12 @@ impl App {
             Message::StepMenu(folder) => self.step_menu(&folder),
             Message::HeaderMenu(at) => self.header_menu(at),
             Message::At(folder, command) => return self.act_at(folder, command),
+            Message::MenuReady(number, at, by_key, files, runs) => {
+                let selected: HashSet<_> = self.selected_files().into_iter().collect();
+                if number == self.menus && files == selected && !self.is_blocked() {
+                    return self.show_menu(at, by_key, runs);
+                }
+            }
             Message::PlaceMenuAt(at) => {
                 if let Some(menu) = &mut self.menu {
                     menu.at = at;
@@ -91,7 +102,12 @@ impl App {
                 let files = moved_into(files, &into);
                 return self.start(Request::Restore(files), Purpose::Plain);
             }
-            Message::ExtractInto(_, Err(error)) | Message::RestoreInto(_, Err(error)) => {
+            Message::SendInto(files, moving, Ok(Some(into))) => {
+                return self.send(files, into, moving);
+            }
+            Message::ExtractInto(_, Err(error))
+            | Message::RestoreInto(_, Err(error))
+            | Message::SendInto(_, _, Err(error)) => {
                 return self.toast(error);
             }
             Message::TrashListed(number, asked, listed) => {
@@ -171,6 +187,26 @@ impl App {
     /// first entry is marked.
     pub(super) fn open_menu(&mut self, at: Point, by_key: bool) -> Task<Message> {
         self.leave_typing();
+        let Some(entry) = self.program_selected() else {
+            return self.show_menu(at, by_key, None);
+        };
+        let path = entry.destination().path().map(ToOwned::to_owned);
+        let Some(path) = path.filter(|_| opening::is_text(entry)) else {
+            return self.show_menu(at, by_key, Some(Runnable::Program));
+        };
+        // Entries that come later would move others away under the pointer.
+        self.menu = None;
+        self.menus += 1;
+        let number = self.menus;
+        let files: HashSet<_> = self.selected_files().into_iter().collect();
+        let script = work::run(move || opening::starts_a_script(&path));
+        Task::perform(tokio::time::timeout(READING, script), move |script| {
+            let runs = matches!(script, Ok(Some(true))).then_some(Runnable::Script);
+            Message::MenuReady(number, at, by_key, files.clone(), runs)
+        })
+    }
+
+    fn show_menu(&mut self, at: Point, by_key: bool, runs: Option<Runnable>) -> Task<Message> {
         let tab = self.tab();
         let here = tab.location();
         let selection = tab.folder.selection();
@@ -179,6 +215,7 @@ impl App {
             _ => here,
         };
         let facts = Facts {
+            runs,
             synced: match selection.as_slice() {
                 [only] => self.synced(only.destination()),
                 _ => self.synced(here),
@@ -230,6 +267,7 @@ impl App {
             favorite: self.all_favorites(),
             results: folder.gathers(),
             across: self.other.map(|_| self.across().is_some()),
+            runs: None,
             synced: None,
             sync_page: self.has_sync_page(),
         }
@@ -311,13 +349,20 @@ impl App {
         match command {
             // Files in the trash have to be restored first.
             Command::OpenWith
+            | Command::CopyTo
+            | Command::MoveTo
             | Command::Duplicate
             | Command::Compress
             | Command::ExtractHere
             | Command::ExtractTo
                 if here.is_trash() => {}
-            Command::Duplicate | Command::Compress if self.has_pointers() => {}
+            Command::Duplicate | Command::Compress | Command::MoveTo if self.has_pointers() => {}
             Command::OpenWith => return self.ask_program(),
+            Command::Run => return self.run_selected(false),
+            Command::RunInTerminal => return self.run_selected(true),
+            Command::OpenInEditor => return self.edit_selected(),
+            Command::CopyTo => return self.send_to(false),
+            Command::MoveTo => return self.send_to(true),
             Command::CopyPath => return self.copy_paths(&self.meant()),
             Command::Duplicate => {
                 let files = self.selected_files();
@@ -549,6 +594,23 @@ impl App {
         }
         self.ask_folder("Restore to", "Restore", &self.home)
             .map(move |folder| Message::RestoreInto(files.clone(), folder))
+    }
+
+    /// Copies or moves the selected files to a folder that is asked for.
+    fn send_to(&self, moving: bool) -> Task<Message> {
+        let files = self.selected_files();
+        if files.is_empty() {
+            return Task::none();
+        }
+        let here = Some(self.tab().location());
+        let start = here.filter(|here| contents::is_real(here) && here.scheme() != "admin");
+        let (title, accept) = if moving {
+            ("Move to", "Move")
+        } else {
+            ("Copy to", "Copy")
+        };
+        self.ask_folder(title, accept, start.unwrap_or(&self.home))
+            .map(move |folder| Message::SendInto(files.clone(), moving, folder))
     }
 
     fn extract_to(&mut self) -> Task<Message> {

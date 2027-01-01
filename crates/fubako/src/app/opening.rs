@@ -19,6 +19,8 @@ use crate::work;
 
 /// The most files and folders opened at once.
 pub(super) const MOST_OPENED: usize = 20;
+/// The kind of all text, scripts too.
+const TEXT: &str = "text/plain";
 
 /// Whether opening a file runs it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,13 +30,21 @@ pub enum Runs {
     AtOnce,
 }
 
+/// What kind of program a file is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Runnable {
+    Program,
+    /// Text, which can be edited too.
+    Script,
+}
+
 impl App {
     /// The messages of files being opened and programs being started.
     pub(super) fn update_launches(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::OpenIn(id, name, files) => return self.open_in(id, name, files, None),
             Message::OpenWindow(folder) => return self.open_window(&folder),
-            Message::CanRun(entry, Runs::Asked) => {
+            Message::CanRun(entry, Runs::Asked) | Message::Run(entry, Runs::Asked, _) => {
                 self.show_prompt(Prompt::Run(entry));
             }
             Message::CanRun(entry, Runs::AtOnce) => {
@@ -42,6 +52,12 @@ impl App {
             }
             Message::CanRun(entry, Runs::Never) => {
                 return self.open_file(entry.destination().clone());
+            }
+            Message::Run(entry, Runs::AtOnce, in_terminal) => {
+                return self.start_program(entry.destination(), in_terminal);
+            }
+            Message::Run(entry, Runs::Never, _) => {
+                return self.toast(format!("“{}” is not a program", entry.name));
             }
             Message::Launcher(entry, look) => return self.launcher_found(entry, look),
             Message::Launched(name, Err(error)) => {
@@ -73,7 +89,7 @@ impl App {
         {
             let entry = Box::new((*only).clone());
             self.end_typing();
-            return ask_whether_it_runs(entry);
+            return ask_how_it_runs(entry, false, Message::CanRun);
         }
         let (folders, files): (Vec<_>, Vec<_>) =
             selection.into_iter().partition(|entry| entry.is_folder());
@@ -98,6 +114,33 @@ impl App {
             ),
         }
         Task::batch(tasks)
+    }
+
+    /// The only file selected, if it may be a program. Launchers start by being opened, and
+    /// nothing is run where files are only chosen.
+    pub(super) fn program_selected(&self) -> Option<&Entry> {
+        match self.tab().folder.selection().as_slice() {
+            [only] if self.choosing.is_none() && desktop_file(only).is_none() => {
+                may_run(only).then_some(*only)
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn run_selected(&self, in_terminal: bool) -> Task<Message> {
+        let Some(entry) = self.program_selected() else {
+            return Task::none();
+        };
+        ask_how_it_runs(Box::new(entry.clone()), true, move |entry, runs| {
+            Message::Run(entry, runs, in_terminal)
+        })
+    }
+
+    pub(super) fn edit_selected(&self) -> Task<Message> {
+        match self.program_selected() {
+            Some(entry) if is_text(entry) => self.open_file(entry.destination().clone()),
+            _ => Task::none(),
+        }
     }
 
     pub(super) fn open_window(&mut self, folder: &Location) -> Task<Message> {
@@ -280,28 +323,37 @@ fn may_run(entry: &Entry) -> bool {
         && gio::content_type_can_be_executable(&entry.content_type)
 }
 
-fn ask_whether_it_runs(entry: Box<Entry>) -> Task<Message> {
+pub(super) fn is_text(entry: &Entry) -> bool {
+    gio::content_type_is_a(&entry.content_type, TEXT)
+}
+
+/// Tells how a file runs that is opened, or that the user has `told` to run.
+fn ask_how_it_runs(
+    entry: Box<Entry>,
+    told: bool,
+    tell: impl Fn(Box<Entry>, Runs) -> Message + Send + 'static,
+) -> Task<Message> {
     let file = entry.destination().path().map(ToOwned::to_owned);
     let kind = Arc::clone(&entry.content_type);
-    let runs = work::run(move || file.map_or(Runs::Never, |path| how_it_runs(&path, &kind)));
+    let runs = work::run(move || file.map_or(Runs::Never, |path| how_it_runs(&path, &kind, told)));
     Task::perform(runs, move |runs| {
-        Message::CanRun(entry.clone(), runs.unwrap_or(Runs::Never))
+        tell(entry.clone(), runs.unwrap_or(Runs::Never))
     })
 }
 
 /// Text is a program only if it says what runs it. An `AppImage` is nothing but a program, and is
 /// not marked as one until the user does so. On some disks all files are marked as programs.
-fn how_it_runs(path: &Path, content_type: &str) -> Runs {
-    if content_type == thumbs::APPIMAGE && launcher::is_trusted(path) {
-        Runs::AtOnce
-    } else if gio::content_type_is_a(content_type, "text/plain") && !starts_a_script(path) {
+fn how_it_runs(path: &Path, content_type: &str, told: bool) -> Runs {
+    if gio::content_type_is_a(content_type, TEXT) && !starts_a_script(path) {
         Runs::Never
+    } else if (told || content_type == thumbs::APPIMAGE) && launcher::is_trusted(path) {
+        Runs::AtOnce
     } else {
         Runs::Asked
     }
 }
 
-fn starts_a_script(path: &std::path::Path) -> bool {
+pub(super) fn starts_a_script(path: &Path) -> bool {
     use std::io::Read as _;
     let mut start = [0; 2];
     let read = std::fs::File::open(path).and_then(|mut file| file.read_exact(&mut start));
@@ -328,10 +380,19 @@ mod tests {
             (0o755, "text/plain", Runs::Asked),
         ] {
             std::fs::set_permissions(&file, Permissions::from_mode(mode)).unwrap();
-            assert_eq!(how_it_runs(&file, kind), runs, "{mode:o} {kind}");
+            assert_eq!(how_it_runs(&file, kind, false), runs, "{mode:o} {kind}");
+            // Who chooses Run in the menu has answered already.
+            let told = if mode == 0o755 {
+                Runs::AtOnce
+            } else {
+                Runs::Asked
+            };
+            assert_eq!(how_it_runs(&file, kind, true), told, "{mode:o} {kind}");
         }
         std::fs::write(&file, "notes").unwrap();
-        assert_eq!(how_it_runs(&file, "text/plain"), Runs::Never);
+        for told in [false, true] {
+            assert_eq!(how_it_runs(&file, "text/plain", told), Runs::Never);
+        }
     }
 
     #[test]

@@ -10,7 +10,7 @@ use iced::keyboard::key::{Code, Named, Physical};
 use super::super::archives::Secret;
 use super::super::files::Event;
 use super::super::jobs::{self, Job, Question};
-use super::super::opening::Runs;
+use super::super::opening::{Runnable, Runs};
 use super::super::preview::{demo, in_trash};
 use super::*;
 use crate::app::folder::tests::entry;
@@ -240,6 +240,82 @@ async fn a_program_is_only_run_after_asking() {
     assert!(matches!(app.prompt, Some(Prompt::Run(_))));
     named(&mut app, Named::Enter);
     assert!(app.prompt.is_some(), "Enter may be hit by mistake");
+}
+
+#[tokio::test]
+async fn a_program_told_to_run_asks_only_where_it_is_not_trusted() {
+    let mut app = app();
+    select(&mut app, &["setup.sh"]);
+    let entry = Box::new(app.tab().folder.selection()[0].clone());
+    for in_terminal in [false, true] {
+        let _ = app.update(Message::Run(entry.clone(), Runs::AtOnce, in_terminal));
+        assert!(app.prompt.is_none() && app.toast.is_none());
+    }
+    let _ = app.update(Message::Run(entry.clone(), Runs::Never, false));
+    assert!(app.prompt.is_none() && app.toast.is_some());
+    let _ = app.update(Message::Run(entry, Runs::Asked, false));
+    assert!(matches!(app.prompt, Some(Prompt::Run(_))));
+}
+
+/// Marks the selected file as a program.
+fn mark(app: &mut App, name: &str) {
+    let files = (0..app.tab().folder.len()).map(|at| {
+        let file = app.tab().folder.entry(at).clone();
+        let mode = if file.name == name { 0o755 } else { 0o644 };
+        Entry {
+            mode: Some(mode),
+            ..file
+        }
+    });
+    let files = files.collect();
+    app.tab_mut().fill(files);
+    select(app, &[name]);
+}
+
+#[tokio::test]
+async fn the_menu_of_a_script_opens_once_it_is_known_to_be_one() {
+    let mut app = app();
+    mark(&mut app, "setup.sh");
+    let _ = app.open_menu(Point::ORIGIN, false);
+    assert!(app.menu.is_none(), "it has to be read");
+    let number = app.menus;
+    let ready = |app: &App, number, runs| {
+        let files = app.selected_files().into_iter().collect();
+        Message::MenuReady(number, Point::ORIGIN, false, files, runs)
+    };
+    let script = ready(&app, number, Some(Runnable::Script));
+    let _ = app.update(script.clone());
+    let items = format!("{:?}", app.menu.take().unwrap().items());
+    assert!(items.contains("Run in Terminal") && items.contains("Open in Editor"));
+    let _ = app.update(script);
+    assert!(app.menu.is_none(), "another menu was opened since");
+
+    let _ = app.open_menu(Point::ORIGIN, false);
+    let late = ready(&app, app.menus, None);
+    select(&mut app, &["notes.md"]);
+    let _ = app.update(late);
+    assert!(app.menu.is_none(), "other files are selected");
+
+    let _ = app.open_menu(Point::ORIGIN, false);
+    let items = format!("{:?}", app.menu.take().unwrap().items());
+    assert!(!items.contains("Run in Terminal"));
+}
+
+#[tokio::test]
+async fn selected_files_go_to_the_folder_chosen() {
+    let mut app = app();
+    let into = tempfile::tempdir().unwrap();
+    let folder = Location::local(into.path());
+    let files = vec![Location::local("/srv/documents/notes.md")];
+    let chosen = |moving, folder| Message::SendInto(files.clone(), moving, folder);
+    let _ = app.update(chosen(true, Ok(None)));
+    assert!(app.jobs.is_empty(), "it was cancelled");
+    let _ = app.update(chosen(true, Err("No window".into())));
+    assert!(app.jobs.is_empty() && app.toast.is_some());
+    let _ = app.update(chosen(false, Ok(Some(folder.clone()))));
+    assert!(app.jobs[0].title.starts_with("Copying"), "{:?}", app.jobs);
+    let _ = app.update(chosen(true, Ok(Some(folder))));
+    assert!(app.jobs[1].title.starts_with("Moving"), "{:?}", app.jobs);
 }
 
 #[tokio::test]

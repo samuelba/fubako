@@ -9,6 +9,7 @@ use super::{Does, Entry, Event, Item, Level, Menu, Then};
 use crate::app::Message;
 use crate::app::folder::tests::entry;
 use crate::app::keys::Command;
+use crate::app::opening::Runnable;
 use crate::app::programs::Program;
 use crate::storage::settings::{Action, For};
 use crate::storage::views::View;
@@ -144,6 +145,7 @@ fn facts<'a>(here: &'a Location, actions: &'a [Action]) -> Facts<'a> {
         bookmarked: false,
         results: false,
         across: None,
+        runs: None,
         synced: None,
         sync_page: false,
     }
@@ -201,6 +203,47 @@ fn entries_fit_what_was_clicked() {
     assert!(!of(&[&archive, &file], "Extract Here"));
     assert!(of(&[&file, &folder], "Compress…"));
     assert!(of(&[&file], "Rename…") && of(&[&file, &folder], "Rename…"));
+}
+
+#[test]
+fn programs_can_be_run_and_scripts_edited() {
+    let here = Location::local("/srv");
+    let file = entry(&here, "setup.sh");
+    let offered = |runs| {
+        let facts = Facts {
+            runs,
+            ..facts(&here, &[])
+        };
+        let items = contents::for_files(&[&file], &facts);
+        let all = labels(&items).into_iter();
+        let about = ["Run", "Run in Terminal", "Open in Editor"];
+        let own = all.filter(|label| about.contains(label));
+        own.map(str::to_owned).collect::<Vec<_>>()
+    };
+    assert!(offered(None).is_empty());
+    assert_eq!(offered(Some(Runnable::Program)), ["Run", "Run in Terminal"]);
+    assert_eq!(
+        offered(Some(Runnable::Script)),
+        ["Run", "Run in Terminal", "Open in Editor"]
+    );
+}
+
+#[test]
+fn files_can_go_to_any_folder() {
+    let here = Location::local("/srv");
+    let (file, folder) = (entry(&here, "a.txt"), entry(&here, "b/"));
+    let facts = facts(&here, &[]);
+    let items = contents::for_files(&[&file, &folder], &facts);
+    for label in ["Copy to…", "Move to…"] {
+        assert!(labels(&items).contains(&label), "{label}");
+    }
+    let pointer = fubako_core::Entry {
+        target: Some(Location::local("/home/a.txt")),
+        ..file
+    };
+    let items = contents::for_files(&[&pointer], &facts);
+    assert!(labels(&items).contains(&"Copy to…"));
+    assert!(!labels(&items).contains(&"Move to…"), "it is elsewhere");
 }
 
 #[test]

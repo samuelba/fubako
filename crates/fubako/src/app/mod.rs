@@ -312,6 +312,8 @@ pub enum Message {
     ExtractInto(Vec<Location>, Result<Option<Location>, String>),
     /// The folder chosen to put files of the trash into, each with where it was.
     RestoreInto(Vec<(Location, PathBuf)>, Result<Option<Location>, String>),
+    /// The folder chosen to copy files to, or to move them to if so.
+    SendInto(Vec<Location>, bool, Result<Option<Location>, String>),
     /// What is in the trash that was to be emptied, for the question with this number, asked in
     /// this tab and folder.
     TrashListed(u64, (tab::Id, Location), Result<Vec<Location>, Error>),
@@ -322,6 +324,17 @@ pub enum Message {
     OpenWindow(Location),
     /// Whether a file that is to be opened is a program.
     CanRun(Box<Entry>, opening::Runs),
+    /// Whether a file can be run as the user told, in a terminal if so.
+    Run(Box<Entry>, opening::Runs, bool),
+    /// What the only file selected is as a program, for the menu that waits for it: the number of
+    /// the one before, where it opens, whether by key, and the files it is for.
+    MenuReady(
+        u64,
+        Point,
+        bool,
+        HashSet<Location>,
+        Option<opening::Runnable>,
+    ),
     /// What opening a desktop file leads to.
     Launcher(Box<Entry>, Result<Look, Error>),
     LauncherIcons(icons::Found),
@@ -961,7 +974,12 @@ impl App {
             | Command::NewFolder
             | Command::Undo
             | Command::Redo => return self.change(command),
-            Command::OpenWith
+            Command::Run
+            | Command::RunInTerminal
+            | Command::OpenInEditor
+            | Command::OpenWith
+            | Command::CopyTo
+            | Command::MoveTo
             | Command::CopyPath
             | Command::Duplicate
             | Command::Compress
@@ -975,17 +993,21 @@ impl App {
             | Command::Restore
             | Command::RestoreTo
             | Command::EmptyTrash => return self.act(command),
-            Command::Escape => {
-                if self.typed.is_some() {
-                    self.end_typing();
-                } else if self.tab().search().is_some() {
-                    return self.end_search();
-                } else if self.choosing.is_some() {
-                    return self.command(Command::Quit);
-                } else {
-                    self.tab_mut().folder.clear_selection();
-                }
-            }
+            Command::Escape => return self.escape(),
+        }
+        Task::none()
+    }
+
+    /// Ends the typing or the search, closes a dialog, or selects nothing any more.
+    fn escape(&mut self) -> Task<Message> {
+        if self.typed.is_some() {
+            self.end_typing();
+        } else if self.tab().search().is_some() {
+            return self.end_search();
+        } else if self.choosing.is_some() {
+            return self.command(Command::Quit);
+        } else {
+            self.tab_mut().folder.clear_selection();
         }
         Task::none()
     }

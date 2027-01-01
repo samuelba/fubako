@@ -26,6 +26,7 @@ use super::folder::tests::entry;
 use super::glance::{self, Content};
 use super::jobs::{self, Job, Purpose, Question};
 use super::keys::Command;
+use super::opening::Runnable;
 use super::programs::{Choice, Program};
 use super::prompt::{self, Prompt};
 use super::tab::{self, Found};
@@ -842,6 +843,11 @@ async fn menus_draw_in_both_schemes() {
         open_menu(&mut app, Some(9), Point::new(1100.0, 700.0));
         let _ = app.update(Message::Menu(menu::Event::Over(menu::Level::Menu, 1)));
         render(&app, &format!("menu-file-{scheme}"));
+        app.tab_mut().folder.pick(12, Pick::Only);
+        let files = app.selected_files().into_iter().collect();
+        let (at, script) = (Point::new(600.0, 60.0), Some(Runnable::Script));
+        let _ = app.update(Message::MenuReady(app.menus, at, false, files, script));
+        render(&app, &format!("menu-script-{scheme}"));
         open_menu(&mut app, None, Point::new(700.0, 500.0));
         render(&app, &format!("menu-background-{scheme}"));
     }
