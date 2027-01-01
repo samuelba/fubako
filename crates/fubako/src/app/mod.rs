@@ -2,6 +2,7 @@
 
 mod actions;
 mod archives;
+mod banner;
 mod changes;
 mod choosing;
 mod columns;
@@ -48,6 +49,7 @@ mod typing;
 mod view;
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -305,6 +307,8 @@ pub enum Message {
     Act(usize),
     /// The folder chosen to unpack archives into.
     ExtractInto(Vec<Location>, Result<Option<Location>, String>),
+    /// The folder chosen to put files of the trash into, each with where it was.
+    RestoreInto(Vec<(Location, PathBuf)>, Result<Option<Location>, String>),
     /// What is in the trash that was to be emptied, for the question with this number, asked in
     /// this tab and folder.
     TrashListed(u64, (tab::Id, Location), Result<Vec<Location>, Error>),
@@ -952,6 +956,7 @@ impl App {
             | Command::AsRoot
             | Command::Properties
             | Command::Restore
+            | Command::RestoreTo
             | Command::EmptyTrash => return self.act(command),
             Command::Escape => {
                 if self.typed.is_some() {

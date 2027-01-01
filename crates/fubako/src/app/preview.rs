@@ -306,6 +306,40 @@ async fn the_columns_of_the_list_and_their_menu_draw() {
     }
 }
 
+/// The trash with two files in it.
+pub fn in_trash(palette: Palette) -> App {
+    let mut app = demo(palette);
+    app.window = WINDOW;
+    let trash = Location::from_uri("trash:///").unwrap();
+    let _ = app.go(trash.clone(), super::tab::Way::To);
+    let files = [("letter.txt", "letter.2.txt"), ("plan.pdf", "plan.pdf")];
+    let files = files.map(|(name, called)| Entry {
+        location: trash.join(called),
+        trashed: Some(fubako_core::entry::Trashed {
+            from: std::path::Path::new("/srv/documents").join(name),
+            at: None,
+        }),
+        ..entry(&trash, name)
+    });
+    app.tab_mut().fill(files.into());
+    app
+}
+
+#[tokio::test]
+async fn the_trash_has_a_banner() {
+    for (palette, scheme) in [(Palette::DARK, "dark"), (Palette::LIGHT, "light")] {
+        let mut app = in_trash(palette);
+        render(&app, &format!("trash-{scheme}"));
+        app.tab_mut().folder.select_all();
+        render(&app, &format!("trash-selected-{scheme}"));
+        let _ = app.command(Command::TogglePanes);
+        for width in [1180.0, 640.0, 420.0] {
+            let size = Size::new(width, 480.0);
+            render_at(&app, &format!("trash-panes-{width}-{scheme}"), size);
+        }
+    }
+}
+
 #[tokio::test]
 async fn tabs_and_typing_draw() {
     let mut app = demo(Palette::DARK);

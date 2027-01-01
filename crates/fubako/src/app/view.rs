@@ -1,7 +1,7 @@
 //! How the window is laid out.
 
 use fubako_core::entry::plain;
-use fubako_core::{Entry, Error, Guard, Kind, Location};
+use fubako_core::{Entry, Error, Guard, Kind};
 use fubako_ui::art::Art;
 use fubako_ui::icon::Icon;
 use fubako_ui::{radius, space, widget};
@@ -294,30 +294,6 @@ impl App {
             container(offers).padding(place).into()
         });
         Some(offers.into())
-    }
-
-    /// A warning that everything can be changed here, with a way out of it to `user`.
-    pub(super) fn root_banner(&self, user: Location) -> Element<'_, Message> {
-        let palette = self.palette;
-        let words = "You are here as root. A mistake can damage the system.";
-        let leave = button(text("Leave").size(13).color(palette.text))
-            .padding([2.0, space::S])
-            .style(widget::ghost(palette, Some(palette.surface[2])))
-            .on_press(Message::Go(user));
-        let content = row![
-            style::icon(Icon::Shield, 16.0, palette.warning),
-            text(words).size(13).color(palette.text).width(Length::Fill),
-            leave,
-        ]
-        .spacing(space::S)
-        .align_y(Alignment::Center);
-        container(content)
-            .padding([space::XS + 2.0, space::M])
-            .style(move |_| container::Style {
-                background: Some(Background::Color(palette.warning.scale_alpha(0.16))),
-                ..container::Style::default()
-            })
-            .into()
     }
 
     pub(super) fn files<'a>(&'a self, tab: &'a Tab, in_use: bool) -> Element<'a, Message> {
