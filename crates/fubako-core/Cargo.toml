@@ -10,6 +10,7 @@ authors.workspace = true
 publish = false
 
 [dependencies]
+backhand.workspace = true
 futures.workspace = true
 gio.workspace = true
 gio-unix.workspace = true

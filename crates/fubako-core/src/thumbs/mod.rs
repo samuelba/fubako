@@ -2,6 +2,7 @@
 //! freedesktop.org specification has it.
 
 mod apart;
+mod appimage;
 mod draw;
 mod makers;
 mod store;
@@ -92,7 +93,9 @@ impl Thumbnails {
 
     /// Whether there may be a picture of files of this kind.
     pub fn can_show(&self, content_type: &str) -> bool {
-        draw::can_draw(content_type) || self.makers.find(content_type).is_some()
+        draw::can_draw(content_type)
+            || content_type == appimage::TYPE
+            || self.makers.find(content_type).is_some()
     }
 
     /// The picture of a file, `None` if there is none. Blocks, for some seconds with a large
@@ -143,6 +146,8 @@ impl Thumbnails {
     ) -> Option<Picture> {
         let made = if draw::can_draw(content_type) {
             draw::draw(path, content_type, size.side(), cancellable)
+        } else if content_type == appimage::TYPE {
+            draw::open(path).and_then(|file| apart::drawing(file, size.side(), cancellable))
         } else {
             let maker = self.makers.find(content_type)?;
             maker.make(path, size.side(), cancellable)

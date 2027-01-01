@@ -16,6 +16,7 @@ fubako-core = { path = "crates/fubako-core" }
 fubako-sync = { path = "crates/fubako-sync" }
 fubako-ui = { path = "crates/fubako-ui" }
 fubako-update = { path = "crates/fubako-update" }
+backhand = { version = "0.25", default-features = false, features = ["gzip", "xz", "xz-static", "zstd"] }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 directories = "6"
