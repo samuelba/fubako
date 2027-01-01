@@ -1,9 +1,10 @@
 //! The installed programs, and which of them open what.
 
 use std::collections::HashSet;
+use std::os::fd::BorrowedFd;
 use std::path::PathBuf;
 
-use gio::prelude::*;
+use gio_unix::prelude::*;
 
 use crate::{Error, Location, Result};
 
@@ -114,23 +115,50 @@ fn context(token: Option<&str>) -> gio::AppLaunchContext {
 pub fn open_in(id: &str, files: &[Location], token: Option<&str>) -> Result<()> {
     let uris: Vec<String> = files.iter().map(Location::uri).collect();
     let uris: Vec<&str> = uris.iter().map(String::as_str).collect();
-    Ok(find(id)?.launch_uris(&uris, Some(&context(token)))?)
+    launch(find(id)?, &uris, token)
+}
+
+/// Starts `program` in a session of its own. GIO alone would leave it in the terminal Fubako runs
+/// in, where Ctrl+C ends it too, and a shell it starts can be stopped, and Fubako with it.
+fn launch(program: gio::AppInfo, uris: &[&str], token: Option<&str>) -> Result<()> {
+    let program = program
+        .downcast::<gio_unix::DesktopAppInfo>()
+        .map_err(|_| Error::NotFound)?;
+    // Runs between fork and exec, so it may do no more than this.
+    let in_own_session = || {
+        let _ = rustix::process::setsid();
+    };
+    Ok(program.launch_uris_as_manager_with_fds(
+        uris,
+        Some(&context(token)),
+        glib::SpawnFlags::SEARCH_PATH,
+        Some(Box::new(in_own_session)),
+        None,
+        None::<BorrowedFd<'_>>,
+        None::<BorrowedFd<'_>>,
+        None::<BorrowedFd<'_>>,
+    )?)
+}
+
+/// Opens `uri` in the program for its scheme, or else for the type of the file there.
+fn launch_usual(uri: &str, token: Option<&str>) -> Result<()> {
+    let for_scheme = glib::uri_parse_scheme(uri)
+        .and_then(|scheme| gio::AppInfo::default_for_uri_scheme(&scheme));
+    let program = match for_scheme {
+        Some(program) => program,
+        None => gio::File::for_uri(uri).query_default_handler(gio::Cancellable::NONE)?,
+    };
+    launch(program, &[uri], token)
 }
 
 /// Opens `file` in the program the desktop has for it.
 pub fn open(file: &Location, token: Option<&str>) -> Result<()> {
-    Ok(gio::AppInfo::launch_default_for_uri(
-        &file.uri(),
-        Some(&context(token)),
-    )?)
+    launch_usual(&file.uri(), token)
 }
 
 /// Opens a web or mail address in the program the desktop has for it.
 pub fn open_address(address: &str, token: Option<&str>) -> Result<()> {
-    Ok(gio::AppInfo::launch_default_for_uri(
-        address,
-        Some(&context(token)),
-    )?)
+    launch_usual(address, token)
 }
 
 /// The programs for a MIME type, and all others.
@@ -217,5 +245,33 @@ mod tests {
         assert_eq!(open_in(id, &[], None), Err(Error::NotFound));
         assert_eq!(make_default(id, "text/plain"), Err(Error::NotFound));
         assert_eq!(add(id, "text/plain"), Err(Error::NotFound));
+    }
+
+    #[test]
+    fn an_address_nothing_opens_is_told() {
+        assert!(open_address("x-no-such-scheme:thing", None).is_err());
+    }
+
+    #[test]
+    fn a_program_gets_a_session_without_a_terminal() {
+        let folder = tempfile::tempdir().unwrap();
+        let (entry, file) = (folder.path().join("a.desktop"), folder.path().join("stat"));
+        let command = format!("cp /proc/self/stat {}", file.display());
+        let text = format!("[Desktop Entry]\nType=Application\nName=A\nExec={command}\n");
+        std::fs::write(&entry, text).unwrap();
+        let program = gio_unix::DesktopAppInfo::from_filename(&entry).unwrap();
+        launch(program.upcast(), &[], None).unwrap();
+
+        let told = (0..500).find_map(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            std::fs::read_to_string(&file)
+                .ok()
+                .filter(|told| told.ends_with('\n'))
+        });
+        let told = told.expect("the program ran");
+        let fields: Vec<&str> = told.split_whitespace().collect();
+        let (process, session, terminal) = (fields[0], fields[5], fields[6]);
+        assert_eq!(session, process);
+        assert_eq!(terminal, "0");
     }
 }
