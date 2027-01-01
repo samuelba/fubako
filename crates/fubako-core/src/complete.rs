@@ -38,7 +38,7 @@ impl Typed {
         let partial = fold(&self.partial);
         let mut found: Vec<&Entry> = entries
             .iter()
-            .filter(|entry| entry.folded.starts_with(&partial))
+            .filter(|entry| entry.folded_name().starts_with(&partial))
             .filter(|entry| !entry.hidden || self.partial.starts_with('.'))
             .collect();
         let sort = crate::sort::Sort::default();
@@ -211,5 +211,21 @@ mod tests {
         assert_eq!(read("/x/.l").candidates(&entries).len(), 1);
         assert_eq!(read("/x/").candidates(&entries).len(), 4);
         assert_eq!(read("/x/Li").candidates(&entries)[0].name, "Library");
+    }
+
+    #[test]
+    fn launchers_are_completed_by_the_name_of_their_file() {
+        let launcher = crate::launcher::Launcher {
+            name: "Paint".to_owned(),
+            icon: None,
+        };
+        let entries = [Entry {
+            folded: fold(&launcher.name),
+            launcher: Some(Box::new(launcher)),
+            ..entry("org.Draw.desktop", Kind::File)
+        }];
+        let read = |text| Typed::read(text, &Location::local("/")).unwrap();
+        assert_eq!(read("/x/org").candidates(&entries).len(), 1);
+        assert!(read("/x/pa").candidates(&entries).is_empty());
     }
 }

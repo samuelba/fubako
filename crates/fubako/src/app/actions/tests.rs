@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use fubako_core::details::Amount;
+use fubako_core::launcher::{self, Launcher, Look};
 use fubako_core::ops::Change;
 use iced::Size;
 use iced::keyboard::Modifiers;
@@ -236,6 +237,34 @@ async fn a_program_is_only_run_after_asking() {
     assert!(matches!(app.prompt, Some(Prompt::Run(_))));
     named(&mut app, Named::Enter);
     assert!(app.prompt.is_some(), "Enter may be hit by mistake");
+}
+
+#[tokio::test]
+async fn opening_a_launcher_asks_unless_it_is_trusted() {
+    let mut app = app();
+    select(&mut app, &["setup.sh"]);
+    let entry = Box::new(Entry {
+        content_type: launcher::TYPE.into(),
+        ..app.tab().folder.selection()[0].clone()
+    });
+    for look in [Look::Trusted, Look::Other] {
+        let _ = app.update(Message::Launcher(entry.clone(), Ok(look)));
+        assert!(app.prompt.is_none());
+    }
+    for answer in [prompt::Event::Show, prompt::Event::Launch] {
+        let paint = Launcher {
+            name: "Paint".to_owned(),
+            icon: None,
+        };
+        let look = Look::Untrusted(paint, "/srv/paint.desktop".into(), None);
+        let _ = app.update(Message::Launcher(entry.clone(), Ok(look)));
+        named(&mut app, Named::Enter);
+        assert!(matches!(app.prompt, Some(Prompt::Launch(_))));
+        let _ = app.update(Message::Prompt(app.prompts, answer));
+        assert!(app.prompt.is_none());
+    }
+    let _ = app.update(Message::Launcher(entry, Err(Error::Denied)));
+    assert!(app.toast.is_some());
 }
 
 #[tokio::test]

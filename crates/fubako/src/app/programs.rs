@@ -1,7 +1,5 @@
 //! Programs as they show in menus and dialogs, with their icons.
 
-use std::path::Path;
-
 use fubako_core::apps::{self, App, Icon as Named};
 use fubako_core::icons::Icons;
 use fubako_ui::icon::Icon;
@@ -79,15 +77,22 @@ impl Program {
     }
 }
 
+/// The picture of a program for this size and scale. Blocks while it is read.
+pub fn look_up(icons: &Icons, icon: &Named, (side, scale): (i32, i32)) -> Option<Picture> {
+    let path = match icon {
+        Named::Named(names) => icons.find(names, side, scale)?,
+        Named::At(path) => path,
+    };
+    // Reading a pipe could wait forever.
+    path.is_file().then(|| icons::load(path)).flatten()
+}
+
 /// `apps` with their icons for a window with this scale. Blocks while they are read.
 pub fn dress(apps: Vec<App>, scale: f32) -> Vec<Program> {
     #[allow(clippy::cast_possible_truncation)] // 1 to 4
     let scale = scale.ceil().clamp(1.0, 4.0) as i32;
     let icons = (!apps.is_empty()).then(Icons::of_programs);
-    let picture = |icon: &Named| match icon {
-        Named::Named(names) => icons::load(icons.as_ref()?.find(names, ICON, scale)?),
-        Named::At(path) => icons::load(Path::new(path)),
-    };
+    let picture = |icon: &Named| look_up(icons.as_ref()?, icon, (ICON, scale));
     let dressed = apps.into_iter().map(|app| Program {
         picture: app.icon.as_ref().and_then(picture),
         id: app.id,

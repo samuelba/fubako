@@ -1,11 +1,15 @@
 //! Opening files in their programs, and folders in tabs.
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use fubako_core::{Entry, Location, apps};
+use fubako_core::details::Identity;
+use fubako_core::launcher::{self, Look};
+use fubako_core::{Entry, Error, Location, apps};
 use iced::{Task, window};
 
 use super::prompt::Prompt;
+use super::prompt::launch::Launch;
 use super::tab::Way;
 use super::{App, Message};
 use crate::chooser::{self, Answer, Ask};
@@ -26,6 +30,7 @@ impl App {
                 self.show_prompt(Prompt::Run(entry));
             }
             Message::CanRun(entry, false) => return self.open_file(entry.destination().clone()),
+            Message::Launcher(entry, look) => return self.launcher_found(entry, look),
             Message::Launched(name, Err(error)) => {
                 return self.toast(format!("{name} could not be opened: {error}"));
             }
@@ -44,6 +49,13 @@ impl App {
             return self.toast(format!("No more than {MOST_OPENED} files open at once"));
         }
         if let [only] = selection.as_slice()
+            && let Some(path) = desktop_file(only)
+        {
+            let look = look_at_launcher(Box::new((*only).clone()), path.to_owned());
+            self.end_typing();
+            return look;
+        }
+        if let [only] = selection.as_slice()
             && may_run(only)
         {
             let entry = Box::new((*only).clone());
@@ -56,12 +68,13 @@ impl App {
             .into_iter()
             .map(|entry| entry.destination().clone())
             .collect();
-        let files: Vec<Location> = files
-            .into_iter()
-            .map(|entry| entry.destination().clone())
+        let files = files.into_iter();
+        let mut tasks: Vec<Task<Message>> = files
+            .map(|entry| match desktop_file(entry) {
+                Some(path) => self.start_or_show(path.to_owned()),
+                None => self.open_file(entry.destination().clone()),
+            })
             .collect();
-        let mut tasks: Vec<Task<Message>> =
-            files.into_iter().map(|file| self.open_file(file)).collect();
         self.end_typing();
         match folders.as_slice() {
             [only] if !in_tabs => tasks.push(self.go(only.clone(), Way::To)),
@@ -86,6 +99,49 @@ impl App {
         let name = format!("“{}”", file.label());
         self.launch(name, move |token| {
             apps::open(&file, token).map_err(|error| error.to_string())
+        })
+    }
+
+    fn launcher_found(&mut self, entry: Box<Entry>, look: Result<Look, Error>) -> Task<Message> {
+        match look {
+            Ok(Look::Trusted) => match desktop_file(&entry) {
+                Some(path) => self.start_launcher(path.to_owned(), None),
+                None => Task::none(),
+            },
+            Ok(Look::Untrusted(launcher, file, identity)) => {
+                self.show_prompt(Prompt::Launch(Box::new(Launch {
+                    entry,
+                    launcher,
+                    file,
+                    identity,
+                })));
+                Task::none()
+            }
+            Ok(Look::Other) => self.open_file(entry.destination().clone()),
+            Err(error) => self.toast(format!("“{}” could not be opened: {error}", entry.name)),
+        }
+    }
+
+    /// Starts the program of a launcher, which is trusted from now on if it is the one of the
+    /// identity given.
+    pub(super) fn start_launcher(&self, file: PathBuf, trust: Option<Identity>) -> Task<Message> {
+        let name = format!("“{}”", Location::local(&file).label());
+        self.launch(name, move |token| {
+            let trusted = trust.map_or(Ok(()), |identity| launcher::trust(&file, identity));
+            let started = trusted.and_then(|()| apps::start(&file, token));
+            started.map_err(|error| error.to_string())
+        })
+    }
+
+    /// Starts the program of a launcher if it is trusted, and opens it as the text it is if not.
+    fn start_or_show(&self, file: PathBuf) -> Task<Message> {
+        let location = Location::local(&file);
+        self.launch(format!("“{}”", location.label()), move |token| {
+            let opened = match launcher::look(&file) {
+                Ok(Look::Trusted) => apps::start(&file, token),
+                _ => apps::open(&location, token),
+            };
+            opened.map_err(|error| error.to_string())
         })
     }
 
@@ -185,6 +241,20 @@ fn ask_token(mut device: Option<desktop::transfer::Device>) -> Task<Option<Pendi
                 .inspect_err(|error| tracing::debug!(%error, "no activation token"))
                 .ok()
         })
+    })
+}
+
+/// The path of a desktop file on this computer, which may be a launcher.
+fn desktop_file(entry: &Entry) -> Option<&Path> {
+    let path = entry.destination().path()?;
+    (!entry.is_folder() && *entry.content_type == *launcher::TYPE).then_some(path)
+}
+
+fn look_at_launcher(entry: Box<Entry>, path: PathBuf) -> Task<Message> {
+    let look = work::run(move || launcher::look(&path));
+    Task::perform(look, move |look| {
+        let look = look.unwrap_or_else(|| Err(Error::Other("it failed".to_owned())));
+        Message::Launcher(entry.clone(), look)
     })
 }
 

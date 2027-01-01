@@ -273,7 +273,7 @@ impl<Message> Files<'_, Message> {
         geometry: &Geometry,
         position: usize,
     ) -> Rectangle {
-        let name = &self.folder.entry(position).name;
+        let name = self.folder.entry(position).title();
         let width = geometry.name_place(position, 0.0).width;
         geometry.tile(position, labels.size(renderer, name, IN_GRID, width))
     }
@@ -486,7 +486,7 @@ impl<Message> Files<'_, Message> {
             IN_GRID
         };
         let (labels, view) = (scene.labels, scene.view);
-        labels.draw(renderer, &entry.name, setting, name, color, view);
+        labels.draw(renderer, entry.title(), setting, name, color, view);
         if list {
             self.draw_details(
                 renderer,
@@ -686,7 +686,7 @@ impl<Message> Files<'_, Message> {
         let draw = |renderer: &mut Renderer, lines, color| {
             let setting = Setting { lines, ..IN_GRID };
             let (labels, view) = (scene.labels, scene.view);
-            labels.draw(renderer, &entry.name, setting, place, color, view)
+            labels.draw(renderer, entry.title(), setting, place, color, view)
         };
         let (_, shortened) = draw(renderer, NAME_LINES, Color::TRANSPARENT);
         if !shortened {

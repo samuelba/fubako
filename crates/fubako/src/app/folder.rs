@@ -3,6 +3,7 @@
 //! Files are addressed by *position*, their place in the order shown. The selection sticks to the
 //! files, so it survives sorting, filtering and changes on disk.
 
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -254,8 +255,7 @@ impl Folder {
             })
             .collect();
         if !self.filter.is_empty() {
-            let names = shown.iter().map(|index| &*self.entries[*index].folded);
-            let matches = jump::matches(names, &self.filter);
+            let matches = self.matching(&shown, &self.filter);
             shown = matches.into_iter().map(|place| shown[place]).collect();
         }
         let sort = self.view.sort;
@@ -474,8 +474,30 @@ impl Folder {
 
     /// The files whose names match what was typed, best first.
     pub fn matches(&self, typed: &str) -> Vec<usize> {
-        let names = self.shown.iter().map(|index| &self.entries[*index].folded);
-        jump::matches(names.map(String::as_str), typed)
+        self.matching(&self.shown, typed)
+    }
+
+    /// The places in `files` of those that match, by the name shown or that of the file.
+    fn matching(&self, files: &[usize], typed: &str) -> Vec<usize> {
+        let entries = || files.iter().map(|index| &self.entries[*index]);
+        let launchers: Vec<(usize, Cow<'_, str>)> = entries()
+            .enumerate()
+            .filter(|(_, entry)| entry.launcher.is_some())
+            .map(|(place, entry)| (place, entry.folded_name()))
+            .collect();
+        let names = entries().map(|entry| &*entry.folded);
+        let names = names.chain(launchers.iter().map(|(_, name)| &**name));
+        let mut found = jump::matches(names, typed);
+        if !launchers.is_empty() {
+            let mut known = HashSet::new();
+            for place in &mut found {
+                if let Some(beyond) = place.checked_sub(files.len()) {
+                    *place = launchers[beyond].0;
+                }
+            }
+            found.retain(|place| known.insert(*place));
+        }
+        found
     }
 
     pub fn scroll_to(&mut self, scroll: f32) {
@@ -528,6 +550,7 @@ pub mod tests {
             guard: None,
             pinned: false,
             trashed: None,
+            launcher: None,
         }
     }
 
@@ -548,6 +571,30 @@ pub mod tests {
 
     fn selected(folder: &Folder) -> Vec<String> {
         names(&folder.selection())
+    }
+
+    #[test]
+    fn launchers_match_by_both_their_names() {
+        let mut files = entries(&["a", "org.draw.desktop", "paper"]);
+        files[1].folded = "paint".to_owned();
+        files[1].launcher = Some(Box::new(fubako_core::launcher::Launcher {
+            name: "Paint".to_owned(),
+            icon: None,
+        }));
+        let mut folder = folder(&[]);
+        folder.fill(files);
+        for (typed, found) in [
+            ("pai", &["org.draw.desktop"] as &[_]),
+            ("org", &["org.draw.desktop"]),
+            ("pa", &["org.draw.desktop", "paper"]),
+            ("p", &["org.draw.desktop", "paper"]),
+        ] {
+            let matches = folder.matches(typed).into_iter();
+            let matches: Vec<&Entry> = matches.map(|at| folder.entry(at)).collect();
+            assert_eq!(names(&matches), found, "{typed}");
+        }
+        folder.set_filter("org".to_owned());
+        assert_eq!(folder.len(), 1);
     }
 
     #[test]

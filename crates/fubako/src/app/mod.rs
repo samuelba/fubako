@@ -56,6 +56,7 @@ use std::time::Duration;
 use fubako_core::bookmarks::{self, Bookmark};
 use fubako_core::devices::{self, Device as Drive};
 use fubako_core::icons::Icons;
+use fubako_core::launcher::Look;
 use fubako_core::ops::{Choice, Remedy};
 use fubako_core::places::{self, Place};
 use fubako_core::space::Space;
@@ -319,6 +320,9 @@ pub enum Message {
     OpenWindow(Location),
     /// Whether a file that is to be opened is a program.
     CanRun(Box<Entry>, bool),
+    /// What opening a desktop file leads to.
+    Launcher(Box<Entry>, Result<Look, Error>),
+    LauncherIcons(icons::Found),
     /// Something with this name was started, or was not.
     Launched(String, Result<(), String>),
     Thumbs(thumbs::Event),
@@ -400,6 +404,7 @@ pub struct App {
     thumbs: Thumbs,
     sync: sync::Sync,
     icons: Option<icons::Theme>,
+    launchers: icons::Launchers,
     release: release::Release,
     /// Whether folders open in Fubako is being changed.
     changing_desktop: bool,
@@ -511,6 +516,7 @@ impl App {
             thumbs: Thumbs::default(),
             sync: sync::Sync::default(),
             icons: None,
+            launchers: icons::Launchers::default(),
             release: release::Release::new(),
             changing_desktop: false,
             glance: Glance::default(),
@@ -649,6 +655,10 @@ impl App {
                 self.icons = icons.map(icons::Theme::new);
                 Task::none()
             }
+            Message::LauncherIcons(found) => {
+                self.launchers.take_in(found);
+                Task::none()
+            }
             Message::Release(step) => self.update_release(step),
             Message::Measure => self.measure_local(),
             Message::Measured(disk, space) => {
@@ -694,6 +704,7 @@ impl App {
         let task = Task::batch([
             task,
             self.fetch_thumbs(),
+            self.fetch_launchers(),
             self.fetch_sync(),
             self.follow_selection(),
         ]);
@@ -867,6 +878,8 @@ impl App {
     }
 
     fn reload(&mut self) -> Task<Message> {
+        // Programs may have brought their icons since.
+        self.launchers = icons::Launchers::default();
         let tab = self.tab_mut();
         let id = tab.id;
         tab.reload().map(move |event| Message::Tab(id, event))

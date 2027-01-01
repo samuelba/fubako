@@ -14,6 +14,7 @@ pub mod favorites;
 pub mod fold;
 pub mod icons;
 pub mod jump;
+pub mod launcher;
 pub mod list;
 pub mod location;
 pub mod mount;

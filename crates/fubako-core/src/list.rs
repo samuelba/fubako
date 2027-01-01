@@ -15,7 +15,7 @@ use rustix::fs::{Access, OFlags, access};
 
 use crate::entry::{Link, Trashed};
 use crate::fold::fold;
-use crate::{Entry, Error, Guard, Kind, Location, Result, favorites, owners, pins};
+use crate::{Entry, Error, Guard, Kind, Location, Result, favorites, launcher, owners, pins};
 
 const FOLDER_TYPE: &str = "inode/directory";
 const ATTRIBUTES: &str = "standard::*,time::modified,time::modified-usec,time::created,\
@@ -192,7 +192,7 @@ fn hidden_names(folder: &Path) -> HashSet<String> {
 
 /// Opens a file to read, but nothing else: opening a pipe would wait for its other end, perhaps
 /// forever, and opening a device may do things to it.
-fn open_file(path: &Path) -> std::io::Result<std::fs::File> {
+pub(crate) fn open_file(path: &Path) -> std::io::Result<std::fs::File> {
     let flags = OFlags::NONBLOCK | OFlags::NOCTTY;
     let file = std::fs::File::options()
         .read(true)
@@ -236,6 +236,7 @@ fn unknown_entry(
         pinned: false,
         target: None,
         trashed: None,
+        launcher: None,
         name,
         location,
     }
@@ -282,9 +283,13 @@ fn local_entry(
         Kind::File
     };
     let (owner, group) = owners::of(path, &metadata);
+    let content_type = types.of(path, &name, &metadata);
+    let launcher = (*content_type == *launcher::TYPE)
+        .then(|| launcher::trusted(path).map(Box::new))
+        .flatten();
     Ok(Entry {
-        folded: fold(&name),
-        content_type: types.of(path, &name, &metadata),
+        folded: fold(launcher.as_ref().map_or(&name, |it| &it.name)),
+        content_type,
         kind,
         size: metadata.is_file().then_some(metadata.len()),
         modified: Some(metadata.mtime()),
@@ -303,6 +308,7 @@ fn local_entry(
         pinned: false,
         target: None,
         trashed: None,
+        launcher,
         name,
         location,
     })
@@ -490,6 +496,7 @@ fn remote_entry(location: Location, info: &gio::FileInfo) -> Entry {
                 from: unescape(&from),
                 at: info.deletion_date().map(|time| time.to_unix()),
             }),
+        launcher: None,
         name,
         location,
     }
@@ -664,6 +671,25 @@ mod tests {
         assert!(link.is_folder() && !link.link.as_ref().unwrap().broken);
         assert!(named(&entries, "broken").link.as_ref().unwrap().broken);
         assert_eq!(count(folder.path()), Some(5));
+    }
+
+    #[test]
+    fn only_trusted_launchers_are_called_as_their_program() {
+        use crate::launcher::tests::{TEXT, write};
+        let folder = tempfile::tempdir().unwrap();
+        for (name, mode) in [("a.desktop", 0o755), ("b.desktop", 0o644), ("c.txt", 0o755)] {
+            write(&folder.path().join(name), TEXT, mode);
+        }
+        let entries = listed(folder.path());
+        for (name, title) in [
+            ("a.desktop", "Paint"),
+            ("b.desktop", "b.desktop"),
+            ("c.txt", "c.txt"),
+        ] {
+            let entry = named(&entries, name);
+            assert_eq!(entry.title(), title);
+            assert_eq!(entry.folded, fold(title));
+        }
     }
 
     #[test]

@@ -2,11 +2,11 @@
 
 use std::collections::HashSet;
 use std::os::fd::BorrowedFd;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gio_unix::prelude::*;
 
-use crate::{Error, Location, Result};
+use crate::{Error, Location, Result, launcher};
 
 /// An installed program.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,7 +18,7 @@ pub struct App {
 }
 
 /// Where a program's picture is.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Icon {
     /// In the icon theme, under the first of these names it has.
     Named(Vec<String>),
@@ -26,7 +26,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    fn of(icon: &gio::Icon) -> Option<Self> {
+    pub(crate) fn of(icon: &gio::Icon) -> Option<Self> {
         if let Some(file) = icon.downcast_ref::<gio::FileIcon>() {
             return file.file().path().map(Self::At);
         }
@@ -138,6 +138,16 @@ fn launch(program: gio::AppInfo, uris: &[&str], token: Option<&str>) -> Result<(
         None::<BorrowedFd<'_>>,
         None::<BorrowedFd<'_>>,
     )?)
+}
+
+/// Starts the program of the launcher at `path`, unless it is not trusted any more.
+pub fn start(path: &Path, token: Option<&str>) -> Result<()> {
+    if !launcher::is_trusted(path) {
+        return Err(Error::Other("It is not trusted".to_owned()));
+    }
+    let program = gio_unix::DesktopAppInfo::from_filename(path)
+        .ok_or_else(|| Error::Other("Its program is not installed".to_owned()))?;
+    launch(program.upcast(), &[], token)
 }
 
 /// Opens `uri` in the program for its scheme, or else for the type of the file there.
@@ -253,14 +263,18 @@ mod tests {
     }
 
     #[test]
-    fn a_program_gets_a_session_without_a_terminal() {
+    fn a_trusted_launcher_starts_in_a_session_without_a_terminal() {
+        use std::os::unix::fs::PermissionsExt as _;
         let folder = tempfile::tempdir().unwrap();
         let (entry, file) = (folder.path().join("a.desktop"), folder.path().join("stat"));
         let command = format!("cp /proc/self/stat {}", file.display());
         let text = format!("[Desktop Entry]\nType=Application\nName=A\nExec={command}\n");
         std::fs::write(&entry, text).unwrap();
-        let program = gio_unix::DesktopAppInfo::from_filename(&entry).unwrap();
-        launch(program.upcast(), &[], None).unwrap();
+        let untrusted = Error::Other("It is not trusted".to_owned());
+        assert_eq!(start(&entry, None), Err(untrusted));
+        let runs = std::fs::Permissions::from_mode(0o700);
+        std::fs::set_permissions(&entry, runs).unwrap();
+        start(&entry, None).unwrap();
 
         let told = (0..500).find_map(|_| {
             std::thread::sleep(std::time::Duration::from_millis(10));

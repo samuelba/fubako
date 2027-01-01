@@ -56,6 +56,10 @@ impl Query {
             Text::Pattern(pattern) => is_like(name, pattern),
         }
     }
+
+    fn finds(&self, entry: &Entry) -> bool {
+        self.fits(&entry.folded) || self.fits(&entry.folded_name())
+    }
 }
 
 /// Whether all of `name` is like `pattern`, where `*` stands for any text and `?` for a letter.
@@ -180,8 +184,12 @@ fn look(
         }
         let location = Location::Local(found.path());
         // Only what fits is looked at closer, as that takes far longer than reading names.
-        if query.fits(&fold(&name.to_string_lossy()))
+        // A launcher may be called otherwise than its file.
+        let may_fit = name.as_encoded_bytes().ends_with(b".desktop")
+            || query.fits(&fold(&name.to_string_lossy()));
+        if may_fit
             && let Ok(entry) = list::entry(&location, cancellable)
+            && query.finds(&entry)
         {
             fitting.push(entry);
             if fitting.len() > most {
@@ -211,7 +219,7 @@ fn look_remote(
         .filter(|entry| entry.is_folder() && entry.link.is_none() && entry.target.is_none())
         .map(|entry| entry.location.clone())
         .collect();
-    entries.retain(|entry| query.fits(&entry.folded));
+    entries.retain(|entry| query.finds(entry));
     Ok((entries, below))
 }
 
@@ -310,6 +318,17 @@ mod tests {
         assert_eq!(found(folder.path(), "b?r*t.*", false), ["BERICHT.txt"]);
         assert_eq!(found(folder.path(), "bericht 2*", false), one);
         assert_eq!(Query::new("  ", false), None);
+    }
+
+    #[test]
+    fn launchers_are_found_by_both_their_names() {
+        use crate::launcher::tests::{TEXT, write};
+        let folder = tempfile::tempdir().unwrap();
+        write(&folder.path().join("org.a.desktop"), TEXT, 0o755);
+        write(&folder.path().join("org.b.desktop"), TEXT, 0o644);
+        assert_eq!(found(folder.path(), "paint", false), ["org.a.desktop"]);
+        assert_eq!(found(folder.path(), "org.a", false), ["org.a.desktop"]);
+        assert_eq!(found(folder.path(), "*.desktop", false).len(), 2);
     }
 
     #[test]

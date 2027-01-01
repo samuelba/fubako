@@ -5,6 +5,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::Location;
+use crate::fold::fold;
+use crate::launcher::Launcher;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kind {
@@ -15,9 +17,9 @@ pub enum Kind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
     pub location: Location,
-    /// The name to show, which may stand for bytes that are no text.
+    /// The name of the file, which may stand for bytes that are no text.
     pub name: String,
-    /// The name folded for sorting and matching.
+    /// The [title](Self::title) folded for sorting and matching.
     pub folded: String,
     /// A link to a folder is a folder.
     pub kind: Kind,
@@ -45,6 +47,8 @@ pub struct Entry {
     pub target: Option<Location>,
     /// Where it was before it went to the trash, and when it did.
     pub trashed: Option<Trashed>,
+    /// The program it starts, if the user trusts it to.
+    pub launcher: Option<Box<Launcher>>,
 }
 
 /// How a file is kept from the user.
@@ -72,6 +76,20 @@ pub struct Trashed {
 impl Entry {
     pub fn is_folder(&self) -> bool {
         self.kind == Kind::Folder
+    }
+
+    /// The name to show: that of its program, or else its own.
+    pub fn title(&self) -> &str {
+        let launcher = self.launcher.as_ref();
+        launcher.map_or(&self.name, |launcher| &launcher.name)
+    }
+
+    /// The name of the file folded, which launchers are found by too.
+    pub fn folded_name(&self) -> Cow<'_, str> {
+        match self.launcher {
+            Some(_) => fold(&self.name).into(),
+            None => self.folded.as_str().into(),
+        }
     }
 
     /// What opening it leads to.
@@ -190,6 +208,7 @@ pub(crate) mod tests {
             guard: None,
             pinned: false,
             trashed: None,
+            launcher: None,
         }
     }
 

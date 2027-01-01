@@ -92,7 +92,7 @@ impl Column {
     /// What it says about `entry`, which is in `common` or below, if there is such a folder.
     pub fn value(self, entry: &Entry, common: Option<&Location>) -> String {
         match self {
-            Self::Name => entry.name.clone(),
+            Self::Name => entry.title().to_owned(),
             Self::From => entry.trashed.as_ref().map_or_else(String::new, |trashed| {
                 let folder = trashed.from.parent().unwrap_or(&trashed.from);
                 Location::local(folder).display()
