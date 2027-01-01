@@ -45,6 +45,7 @@ mod sync;
 mod tab;
 mod tabs;
 mod thumbs;
+mod toolbar;
 mod typing;
 mod view;
 

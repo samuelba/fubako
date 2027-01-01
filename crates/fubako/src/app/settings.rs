@@ -14,12 +14,13 @@ use super::prompt::{Event, Prompt};
 use super::{App, Message, icons};
 use crate::desktop::default::{self, Folders};
 use crate::desktop::terminal::{Known, Terminal, Words};
-use crate::storage::settings::{Action, Appearance, For, Settings, Typing};
+use crate::storage::settings::{Action, Appearance, For, Settings, Tool, Typing};
 use crate::work;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
     Appearance,
+    Toolbar,
     Files,
     Shortcuts,
     Terminal,
@@ -33,6 +34,8 @@ pub enum Edit {
     Show(Section),
     Appearance(Appearance),
     SystemIcons(bool),
+    /// Whether the toolbar has this button.
+    Tool(Tool, bool),
     Typing(Typing),
     RememberViews(bool),
     Hidden(bool),
@@ -246,6 +249,13 @@ impl App {
                     return icons::load_theme();
                 }
             }
+            Edit::Tool(tool, shown) => self.settings.change(|it| {
+                if shown {
+                    it.hidden_tools.remove(&tool);
+                } else {
+                    it.hidden_tools.insert(tool);
+                }
+            }),
             Edit::Typing(typing) => {
                 self.end_typing();
                 self.settings.change(|it| it.typing = typing);
@@ -414,9 +424,10 @@ impl Panel {
 }
 
 #[cfg(test)]
-pub fn sections() -> [(Section, &'static str); 7] {
+pub fn sections() -> [(Section, &'static str); 8] {
     [
         (Section::Appearance, "appearance"),
+        (Section::Toolbar, "toolbar"),
         (Section::Files, "files"),
         (Section::Shortcuts, "shortcuts"),
         (Section::Terminal, "terminal"),

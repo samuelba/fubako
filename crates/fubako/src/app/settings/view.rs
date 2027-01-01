@@ -15,15 +15,16 @@ use crate::app::keys::Command;
 use crate::app::release::Step;
 use crate::app::{App, Message, style};
 use crate::desktop::terminal::Terminal;
-use crate::storage::settings::{Appearance, For, Typing};
+use crate::storage::settings::{Appearance, For, Tool, Typing};
 
 const NAVIGATION: f32 = 150.0;
 /// So that the dialog keeps its size from one section to the next.
 const HEIGHT: f32 = 380.0;
 
 impl Section {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::Appearance,
+        Self::Toolbar,
         Self::Files,
         Self::Shortcuts,
         Self::Terminal,
@@ -35,6 +36,7 @@ impl Section {
     const fn name(self) -> &'static str {
         match self {
             Self::Appearance => "Appearance",
+            Self::Toolbar => "Toolbar",
             Self::Files => "Files",
             Self::Shortcuts => "Shortcuts",
             Self::Terminal => "Terminal",
@@ -47,6 +49,7 @@ impl Section {
     const fn icon(self) -> Icon {
         match self {
             Self::Appearance => Icon::Light,
+            Self::Toolbar => Icon::Toolbar,
             Self::Files => Icon::Folder,
             Self::Shortcuts => Icon::Keyboard,
             Self::Terminal => Icon::Terminal,
@@ -89,7 +92,7 @@ impl<F: Fn(Edit) -> Message + Copy + 'static> Look<F> {
         title: &'a str,
         words: &'a str,
         on: bool,
-        edit: Option<fn(bool) -> Edit>,
+        edit: Option<impl Fn(bool) -> Edit + 'a>,
     ) -> Element<'a, Message> {
         let send = self.send;
         let switch = toggler(on)
@@ -203,6 +206,7 @@ impl App {
             .spacing(space::XS);
         let content = match panel.section {
             Section::Appearance => self.appearance_settings(look),
+            Section::Toolbar => self.toolbar_settings(look),
             Section::Files => self.file_settings(look),
             Section::Shortcuts => self.shortcut_settings(panel, look),
             Section::Terminal => self.terminal_settings(panel, look),
@@ -262,6 +266,33 @@ impl App {
             ),
         ]
         .spacing(space::XL)
+        .into()
+    }
+
+    fn toolbar_settings<'a, F>(&self, look: Look<F>) -> Element<'a, Message>
+    where
+        F: Fn(Edit) -> Message + Copy + 'static,
+    {
+        let tools = Tool::ALL.map(|tool| {
+            let shown = !self.settings.hidden_tools.contains(&tool);
+            let edit = move |on| Edit::Tool(tool, on);
+            row![
+                style::icon(tool.icon(), 16.0, look.palette.muted),
+                look.switch(tool.name(), "", shown, Some(edit)),
+            ]
+            .spacing(space::M)
+            .align_y(Alignment::Center)
+            .into()
+        });
+        column![
+            look.words(
+                "Buttons to show",
+                "Their keys work also without them. In a narrow window, those for the terminal, \
+                 a new tab and a second pane make room for the path."
+            ),
+            Column::with_children(tools).spacing(space::M),
+        ]
+        .spacing(space::L)
         .into()
     }
 

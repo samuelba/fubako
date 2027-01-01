@@ -47,6 +47,7 @@ icons! {
     Menu => "menu",
     Sidebar => "panel-left",
     Preview => "panel-right",
+    Toolbar => "panel-top",
     DualPane => "columns-2",
     Hidden => "eye-off",
     Shown => "eye",

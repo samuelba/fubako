@@ -1,6 +1,6 @@
 //! What the user chose, kept in `~/.config/fubako/settings.ron`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use fubako_archive::{Codec, New};
@@ -35,6 +35,8 @@ pub struct Settings {
     pub sync: bool,
     /// Files have the icons of the desktop's theme in place of Fubako's.
     pub system_icons: bool,
+    /// The buttons that are left out of the toolbar.
+    pub hidden_tools: BTreeSet<Tool>,
     pub typing: Typing,
     pub terminal: Terminal,
     /// The kind of archive made last.
@@ -65,6 +67,7 @@ impl Default for Settings {
             thumbnails: true,
             sync: true,
             system_icons: false,
+            hidden_tools: BTreeSet::new(),
             typing: Typing::default(),
             terminal: Terminal::default(),
             packing: Packing::default(),
@@ -75,6 +78,33 @@ impl Default for Settings {
             skipped: None,
         }
     }
+}
+
+/// A button of the toolbar that can be left out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Tool {
+    Sidebar,
+    NewTab,
+    Terminal,
+    Search,
+    Icons,
+    List,
+    Panes,
+    Preview,
+}
+
+impl Tool {
+    /// In their order from left to right.
+    pub const ALL: [Self; 8] = [
+        Self::Sidebar,
+        Self::NewTab,
+        Self::Terminal,
+        Self::Search,
+        Self::Icons,
+        Self::List,
+        Self::Panes,
+        Self::Preview,
+    ];
 }
 
 /// The kinds of archives there are to choose from.
@@ -274,6 +304,7 @@ mod tests {
     fn settings_round_trip() {
         let settings = Settings {
             appearance: Appearance::Light,
+            hidden_tools: BTreeSet::from([Tool::NewTab, Tool::Terminal]),
             typing: Typing::Jump,
             packing: Packing::TarZst,
             actions: vec![Action {

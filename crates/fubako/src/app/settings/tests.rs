@@ -34,6 +34,22 @@ async fn what_is_chosen_counts_at_once() {
 }
 
 #[tokio::test]
+async fn buttons_leave_the_toolbar_and_come_back() {
+    let mut app = open();
+    for tool in [Tool::Terminal, Tool::Terminal, Tool::List] {
+        edit(&mut app, Edit::Tool(tool, false));
+    }
+    assert!(
+        app.settings
+            .hidden_tools
+            .iter()
+            .eq(&[Tool::Terminal, Tool::List])
+    );
+    edit(&mut app, Edit::Tool(Tool::Terminal, true));
+    assert!(app.settings.hidden_tools.iter().eq(&[Tool::List]));
+}
+
+#[tokio::test]
 async fn an_own_terminal_counts_once_its_command_works() {
     let mut app = open();
     let own = |line: &str| Terminal::Custom(line.to_owned());
