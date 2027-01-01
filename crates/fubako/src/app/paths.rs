@@ -20,6 +20,21 @@ impl App {
         task.map(Message::Path)
     }
 
+    /// Edits the path so that typing goes on to what is in the folder.
+    pub(super) fn extend_path(&mut self) -> Task<Message> {
+        self.end_typing();
+        let current = self.tab().location().clone();
+        let mut text = current.display();
+        if !text.ends_with('/') {
+            text.push('/');
+        }
+        let task = self.edit_path(Some(text));
+        if let Some(path) = &mut self.path {
+            path.target = Some(current);
+        }
+        task
+    }
+
     pub(super) fn path_key(&mut self, key: &keyboard::Key) -> Task<Message> {
         use keyboard::key::Named;
         if self.is_blocked() {

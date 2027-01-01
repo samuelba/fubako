@@ -32,6 +32,8 @@ pub enum Event {
     Accept(Option<usize>),
     /// Marks the next or the previous completion.
     Mark(isize),
+    /// Selects the whole text.
+    SelectAll,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -161,6 +163,7 @@ impl Editing {
                 self.target = Some(self.completions[next].location.clone());
                 operation::move_cursor_to_end(input())
             }
+            Event::SelectAll => operation::focus(input()).chain(operation::select_all(input())),
         }
     }
 

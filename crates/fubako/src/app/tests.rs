@@ -9,7 +9,7 @@ use iced::keyboard::{Key, Modifiers};
 use super::files::Event;
 use super::geometry::Step;
 use super::keys::Command;
-use super::preview::demo;
+use super::preview::{WINDOW, alone, demo};
 use super::tab::Way;
 use super::{App, Message, pathbar};
 use crate::storage::settings::Typing;
@@ -134,6 +134,73 @@ async fn a_slash_starts_a_path() {
     assert_eq!(app.path.as_ref().unwrap().shown, "~/");
     files(&mut app, Event::Pressed(None, Modifiers::empty()));
     assert!(app.path.is_none(), "a click on the files leaves the path");
+}
+
+#[tokio::test]
+async fn a_click_beside_the_breadcrumbs_goes_on_from_the_folder() {
+    let mut app = app();
+    let _ = app.update(Message::PathPressed);
+    let path = app.path.as_ref().unwrap();
+    assert_eq!(path.shown, "/srv/documents/");
+    assert_eq!(path.target, Some(at("/srv/documents")));
+
+    let names = vec![super::folder::tests::entry(&at("/srv/documents"), "notes/")];
+    let listed = pathbar::Event::Listed(at("/srv/documents"), Ok(names));
+    let _ = app.update(Message::Path(listed));
+    let edited = pathbar::Event::Edited("/srv/documents/n".to_owned());
+    let _ = app.update(Message::Path(edited));
+    assert_eq!(app.path.as_ref().unwrap().shown, "/srv/documents/notes/");
+
+    let _ = app.go(at("/"), Way::To);
+    let _ = app.update(Message::PathPressed);
+    assert_eq!(app.path.as_ref().unwrap().shown, "/");
+}
+
+/// What clicks at one point of the window tell, one right after the other.
+fn clicks(app: &mut App, at: iced::Point, count: usize) -> Vec<Vec<Message>> {
+    use iced::advanced::renderer::Headless as _;
+    use iced::mouse::{Button, Cursor, Event as Mouse};
+    use iced_test::runtime::{UserInterface, user_interface::Cache};
+
+    let _alone = alone();
+    let made = iced::Renderer::new(iced::Font::DEFAULT, 16.0.into(), None);
+    let mut renderer = iced_test::futures::futures::executor::block_on(made).unwrap();
+    let mut cache = Cache::default();
+    let mut told = Vec::new();
+    for _ in 0..count {
+        let mut messages = Vec::new();
+        let mut window = UserInterface::build(app.view(), WINDOW, cache, &mut renderer);
+        let events = [
+            Mouse::ButtonPressed(Button::Left),
+            Mouse::ButtonReleased(Button::Left),
+        ];
+        let _ = window.update(
+            &events.map(iced::Event::Mouse),
+            Cursor::Available(at),
+            &mut renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut messages,
+        );
+        cache = window.into_cache();
+        for message in &messages {
+            let _ = app.update(message.clone());
+        }
+        told.push(messages);
+    }
+    told
+}
+
+#[tokio::test]
+async fn a_double_click_beside_the_breadcrumbs_selects_the_path() {
+    let mut app = app();
+    let beside = iced::Point::new(600.0, 25.0);
+    let told = clicks(&mut app, beside, 3);
+    assert!(matches!(told[0][..], [Message::PathPressed]), "{told:?}");
+    for again in &told[1..] {
+        let selects = matches!(again[..], [Message::Path(pathbar::Event::SelectAll)]);
+        assert!(selects, "{told:?}");
+    }
+    assert_eq!(app.path.as_ref().unwrap().shown, "/srv/documents/");
 }
 
 #[tokio::test]

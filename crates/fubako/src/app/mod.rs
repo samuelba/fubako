@@ -219,6 +219,8 @@ pub enum Message {
     OpenTab(Location),
     /// Shows a folder in the other pane.
     OpenAcross(Location),
+    /// The path bar was clicked beside its folders.
+    PathPressed,
     Path(pathbar::Event),
     /// What to look for, as typed so far.
     SearchTyped(String),
@@ -760,6 +762,8 @@ impl App {
             Message::Go(location) => return self.go(location, Way::To),
             Message::OpenTab(location) => return self.open_tab_behind(location),
             Message::OpenAcross(location) => return self.open_across(location),
+            Message::PathPressed if self.is_blocked() => {}
+            Message::PathPressed => return self.extend_path(),
             Message::Path(event) => {
                 if let Some(path) = &mut self.path {
                     return path.update(event).map(Message::Path);

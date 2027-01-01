@@ -238,6 +238,13 @@ impl App {
     }
 
     fn path_bar(&self) -> Element<'_, Message> {
+        // The first click turns the folders into text, so only the second finds a path.
+        let select = self.path.as_ref();
+        let select = select.map(|_| || Message::Path(pathbar::Event::SelectAll));
+        drops::double_click(self.path_or_search(), select)
+    }
+
+    fn path_or_search(&self) -> Element<'_, Message> {
         if let Some(path) = &self.path {
             return pathbar::field(path, self.palette, Message::Path, Message::PathDone);
         }
@@ -263,7 +270,7 @@ impl App {
                     go: Message::Go,
                     open_tab: Message::OpenTab,
                     menu: Message::StepMenu,
-                    edit: Message::Command(Command::EditPath),
+                    edit: Message::PathPressed,
                 },
             )
         });
