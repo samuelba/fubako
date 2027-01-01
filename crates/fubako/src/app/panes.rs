@@ -205,6 +205,9 @@ impl App {
         if let Some(user) = mount::as_user(tab.location()) {
             area = area.push(there(self.root_banner(user))).push(self.line());
         }
+        if tab.location().is_trash() && self.choosing.is_none() {
+            area = area.push(there(self.trash_banner(tab))).push(self.line());
+        }
         if tab.folder.view.mode == Mode::List && !tab.folder.is_empty() {
             area = area.push(there(self.list_header(tab))).push(self.line());
         }

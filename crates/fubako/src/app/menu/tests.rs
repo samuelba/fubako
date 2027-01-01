@@ -209,10 +209,9 @@ fn the_trash_offers_only_what_works_there() {
     let mut file = entry(&here, "a.txt");
     let facts = facts(&here, &[]);
     let items = contents::for_files(&[&file], &facts);
-    assert!(
-        !labels(&items).contains(&"Restore"),
-        "nobody knows where to"
-    );
+    for label in ["Restore", "Restore To…"] {
+        assert!(!labels(&items).contains(&label), "nobody knows its place");
+    }
     file.trashed = Some(fubako_core::entry::Trashed {
         from: "/srv/a.txt".into(),
         at: None,
@@ -220,7 +219,14 @@ fn the_trash_offers_only_what_works_there() {
     let items = contents::for_files(&[&file], &facts);
     assert_eq!(
         labels(&items),
-        ["Restore", "Cut", "Copy", "Delete…", "Properties"]
+        [
+            "Restore",
+            "Restore To…",
+            "Cut",
+            "Copy",
+            "Delete Permanently…",
+            "Properties"
+        ]
     );
     let folder = contents::for_folder(&facts, false);
     let folder = labels(&folder);

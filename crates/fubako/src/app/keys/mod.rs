@@ -79,6 +79,8 @@ pub enum Command {
     Properties,
     /// Puts files in the trash back where they were.
     Restore,
+    /// Asks for the folder to put files in the trash into.
+    RestoreTo,
     EmptyTrash,
     Step(Step, bool),
     Escape,

@@ -1,7 +1,7 @@
 //! The context menu, and what is behind its entries.
 
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use fubako_core::apps;
 use fubako_core::ops::{Change, Request};
@@ -83,7 +83,17 @@ impl App {
                 let into = Some(into);
                 return self.start(Work::Unpack(Unpack { archives, into }), Purpose::Archive);
             }
-            Message::ExtractInto(_, Err(error)) => return self.toast(error),
+            Message::RestoreInto(files, Ok(Some(into))) => {
+                let Some(into) = into.reachable_path() else {
+                    let words = format!("Files cannot be restored to “{}”", self.name_of(&into));
+                    return self.toast(words);
+                };
+                let files = moved_into(files, &into);
+                return self.start(Request::Restore(files), Purpose::Plain);
+            }
+            Message::ExtractInto(_, Err(error)) | Message::RestoreInto(_, Err(error)) => {
+                return self.toast(error);
+            }
             Message::TrashListed(number, asked, listed) => {
                 let here = (self.tab().id, self.tab().location().clone());
                 let waits = number == self.prompts && asked == here && self.closing.is_none();
@@ -324,23 +334,17 @@ impl App {
                     return self.start(Work::Unpack(Unpack { archives, into }), Purpose::Archive);
                 }
             }
-            Command::ExtractTo => return self.ask_folder(),
+            Command::ExtractTo => return self.extract_to(),
             Command::Terminal => return self.open_terminal(&self.folder_meant()),
             Command::AsRoot => return self.open_as_root(&self.folder_meant()),
             Command::Properties => return self.show_properties(self.meant()),
             Command::Restore => {
-                let selection = self.tab().folder.selection();
-                let files: Vec<_> = selection
-                    .into_iter()
-                    .filter_map(|entry| {
-                        let from = entry.trashed.as_ref()?.from.clone();
-                        Some((entry.location.clone(), from))
-                    })
-                    .collect();
+                let files = self.trashed_files();
                 if !files.is_empty() {
                     return self.start(Request::Restore(files), Purpose::Plain);
                 }
             }
+            Command::RestoreTo => return self.restore_to(),
             Command::EmptyTrash => {
                 let listed = work::run(|| {
                     let trash = Location::from_uri("trash:///").ok_or(Error::NotFound)?;
@@ -527,7 +531,27 @@ impl App {
         operation::focus(name.clone()).chain(operation::select_all(name))
     }
 
-    fn ask_folder(&mut self) -> Task<Message> {
+    /// The selected files of the trash, each with where it was.
+    fn trashed_files(&self) -> Vec<(Location, PathBuf)> {
+        let selection = self.tab().folder.selection().into_iter();
+        selection
+            .filter_map(|entry| {
+                let from = entry.trashed.as_ref()?.from.clone();
+                Some((entry.location.clone(), from))
+            })
+            .collect()
+    }
+
+    fn restore_to(&mut self) -> Task<Message> {
+        let files = self.trashed_files();
+        if files.is_empty() {
+            return Task::none();
+        }
+        self.ask_folder("Restore to", "Restore", &self.home)
+            .map(move |folder| Message::RestoreInto(files.clone(), folder))
+    }
+
+    fn extract_to(&mut self) -> Task<Message> {
         let archives = self.archives();
         if archives.is_empty() {
             return Task::none();
@@ -536,17 +560,26 @@ impl App {
         let Some(start) = start.filter(|folder| folder.scheme() != "admin") else {
             return self.toast("These archives cannot be unpacked from there".to_owned());
         };
+        self.ask_folder("Extract to", "Extract", &start)
+            .map(move |folder| Message::ExtractInto(archives.clone(), folder))
+    }
+
+    /// Has one folder chosen, beginning in `start`.
+    fn ask_folder(
+        &self,
+        title: &str,
+        accept: &str,
+        start: &Location,
+    ) -> Task<Result<Option<Location>, String>> {
         let ask = Ask {
             what: What::Folders { several: false },
-            title: "Extract to".to_owned(),
-            accept: Some("Extract".to_owned()),
+            title: title.to_owned(),
+            accept: Some(accept.to_owned()),
             start: Some(start.uri()),
             ..Ask::default()
         };
-        self.ask_files(ask).map(move |chosen| {
-            let folder = chosen.map(|answer| answer?.places().into_iter().next());
-            Message::ExtractInto(archives.clone(), folder)
-        })
+        self.ask_files(ask)
+            .map(|chosen| chosen.map(|answer| answer?.places().into_iter().next()))
     }
 
     /// The selected folder if it is only one, and the one shown otherwise.
@@ -687,6 +720,14 @@ fn reordered(
     let place = before.and_then(|before| order.iter().position(|it| it == before));
     order.insert(place.unwrap_or(order.len()), moved.clone());
     order
+}
+
+/// `files` of the trash with their places in the folder `into`, by the names they had.
+fn moved_into(files: Vec<(Location, PathBuf)>, into: &Path) -> Vec<(Location, PathBuf)> {
+    let files = files.into_iter();
+    files
+        .filter_map(|(file, from)| Some((file, into.join(from.file_name()?))))
+        .collect()
 }
 
 /// Whether `folder` can be opened as root.

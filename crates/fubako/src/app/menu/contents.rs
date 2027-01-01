@@ -305,16 +305,17 @@ fn opening(files: &[&File], listed: bool) -> [Option<Entry>; 6] {
 fn in_trash(files: &[&File]) -> Vec<Item> {
     let known = files.iter().all(|file| file.trashed.is_some());
     Groups::default()
-        .with([Some(
-            command(Icon::Undo, "Restore", Command::Restore).when(known),
-        )])
+        .with([
+            Some(command(Icon::Undo, "Restore", Command::Restore).when(known)),
+            Some(command(Icon::Folder, "Restore To…", Command::RestoreTo).when(known)),
+        ])
         .with([
             Some(command(Icon::Cut, "Cut", Command::Cut)),
             Some(command(Icon::Copy, "Copy", Command::Copy)),
         ])
         .with([Some(command(
             Icon::Trash,
-            "Delete…",
+            "Delete Permanently…",
             // Files that are in the trash already go for good by it.
             Command::Trash,
         ))])

@@ -126,6 +126,12 @@ pub const GROUPS: &[Group] = &[
             Shortcut::new(Command::Trash, "trash", "Move to Trash", &["Del"]),
             Shortcut::new(Command::Delete, "delete", "Delete for Good", &["Shift+Del"]),
             Shortcut::new(Command::Restore, "restore", "Restore from Trash", &[]),
+            Shortcut::new(
+                Command::RestoreTo,
+                "restore-to",
+                "Restore from Trash To",
+                &[],
+            ),
             Shortcut::new(Command::Compress, "compress", "Compress", &[]),
             Shortcut::new(Command::ExtractHere, "extract-here", "Extract Here", &[]),
             Shortcut::new(Command::ExtractTo, "extract-to", "Extract To", &[]),

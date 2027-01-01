@@ -9,7 +9,7 @@ use iced::keyboard::key::{Code, Named, Physical};
 use super::super::archives::Secret;
 use super::super::files::Event;
 use super::super::jobs::{self, Job, Question};
-use super::super::preview::demo;
+use super::super::preview::{demo, in_trash};
 use super::*;
 use crate::app::folder::tests::entry;
 use crate::storage::settings::{Action, For, Packing};
@@ -305,6 +305,35 @@ async fn emptying_the_trash_asks_first() {
     let _ = app.go(Location::local("/srv"), Way::To);
     let _ = app.update(late);
     assert!(app.confirm.is_none(), "the user has gone on");
+}
+
+#[tokio::test]
+async fn files_in_the_trash_can_go_to_another_folder() {
+    let mut app = in_trash(fubako_ui::Palette::DARK);
+    let _ = app.command(Command::RestoreTo);
+    assert!(app.jobs.is_empty(), "nothing is selected");
+
+    app.tab_mut().folder.select_all();
+    let files = app.trashed_files();
+    let names: Vec<_> = files.iter().map(|(_, from)| from.file_name()).collect();
+    assert!(names.contains(&Some("letter.txt".as_ref())), "{names:?}");
+    let _ = app.update(Message::RestoreInto(files.clone(), Ok(None)));
+    assert!(app.jobs.is_empty(), "it was cancelled");
+    let _ = app.update(Message::RestoreInto(files.clone(), Err("No window".into())));
+    assert!(app.jobs.is_empty() && app.toast.is_some());
+
+    let into = tempfile::tempdir().unwrap();
+    let folder = Location::local(into.path());
+    let _ = app.update(Message::RestoreInto(files, Ok(Some(folder))));
+    assert!(app.jobs[0].title.starts_with("Restoring"));
+}
+
+#[test]
+fn restored_files_get_their_old_names() {
+    let file = Location::from_uri("trash:///a.2.txt").unwrap();
+    let files = vec![(file.clone(), "/srv/old/a.txt".into())];
+    let moved = super::moved_into(files, Path::new("/srv/new"));
+    assert_eq!(moved, [(file, "/srv/new/a.txt".into())]);
 }
 
 #[tokio::test]
