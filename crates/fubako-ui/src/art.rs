@@ -175,11 +175,17 @@ impl Art {
     }
 }
 
-/// Up to a few pictures behind one another, the first in front, for dragging files. Gives the side
-/// of the whole in pixels, and the pixels as premultiplied BGRA.
-pub fn stack(arts: &[Art], side: f32, scale: u32) -> Option<(u32, Vec<u8>)> {
+/// The mark of files that are copied.
+const COPIES: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20">
+<circle cx="10" cy="10" r="9" fill="#2f9e5b" stroke="#fff" stroke-width="1.5"/>
+<path d="M10 5.5v9M5.5 10h9" stroke="#fff" stroke-width="2" stroke-linecap="round"/></svg>"##;
+
+/// Up to a few pictures behind one another, the first in front, for dragging files, with a plus if
+/// that `copies` them. Gives the side of the whole in pixels, and the pixels as premultiplied BGRA.
+pub fn stack(arts: &[Art], side: f32, scale: u32, copies: bool) -> Option<(u32, Vec<u8>)> {
     use resvg::{render, tiny_skia, usvg};
     const STEP: f32 = 7.0;
+    const MARK: f32 = 20.0;
     #[allow(clippy::cast_precision_loss)] // a handful of small pictures
     let (steps, scaled) = (arts.len().saturating_sub(1) as f32 * STEP, scale as f32);
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -195,6 +201,13 @@ pub fn stack(arts: &[Art], side: f32, scale: u32) -> Option<(u32, Vec<u8>)> {
             .post_translate(offset * scaled, offset * scaled);
         render(&tree, place, &mut picture.as_mut());
         offset -= STEP;
+    }
+    if copies {
+        let tree = usvg::Tree::from_str(COPIES, &usvg::Options::default()).ok()?;
+        let size = MARK / tree.size().width() * scaled;
+        let corner = (side - MARK) * scaled;
+        let place = tiny_skia::Transform::from_scale(size, size).post_translate(corner, corner);
+        render(&tree, place, &mut picture.as_mut());
     }
     let mut pixels = picture.take();
     for pixel in pixels.as_chunks_mut::<4>().0 {
@@ -343,12 +356,26 @@ mod tests {
 
     #[test]
     fn dragged_files_lie_behind_one_another() {
-        let (one, _) = stack(&[Art::Folder], 48.0, 1).unwrap();
-        let (side, pixels) = stack(&[Art::Folder, Art::Pdf, Art::Text], 48.0, 2).unwrap();
+        let (one, _) = stack(&[Art::Folder], 48.0, 1, false).unwrap();
+        let (side, pixels) = stack(&[Art::Folder, Art::Pdf, Art::Text], 48.0, 2, false).unwrap();
         assert_eq!((one, side), (48, 124));
         assert_eq!(pixels.len(), 124 * 124 * 4);
         assert!(pixels.iter().any(|byte| *byte != 0));
-        assert_eq!(stack(&[], 0.0, 1), None);
+        assert_eq!(stack(&[], 0.0, 1, false), None);
+    }
+
+    #[test]
+    fn copies_have_a_mark_on_the_first_file() {
+        let drawn = |copies| stack(&[Art::Folder, Art::Pdf], 48.0, 1, copies).unwrap();
+        let ((side, usual), (marked_side, marked)) = (drawn(false), drawn(true));
+        assert_eq!(side, marked_side);
+        let pixel = |pixels: &[u8], x: usize, y: usize| {
+            let start = (y * side as usize + x) * 4;
+            pixels[start..start + 4].to_vec()
+        };
+        assert_eq!(pixel(&marked, 31, 38), [0x5b, 0x9e, 0x2f, 0xff]);
+        assert_ne!(pixel(&usual, 31, 38), pixel(&marked, 31, 38));
+        assert_eq!(pixel(&usual, 10, 20), pixel(&marked, 10, 20));
     }
 
     #[test]

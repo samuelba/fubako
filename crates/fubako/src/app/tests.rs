@@ -250,6 +250,21 @@ async fn a_click_on_one_of_many_keeps_them_until_it_is_let_go() {
 }
 
 #[tokio::test]
+async fn control_takes_a_file_out_of_the_selection_once_it_is_let_go() {
+    let mut app = app();
+    let control = Modifiers::CTRL;
+    for position in [3, 4] {
+        files(&mut app, Event::Pressed(Some(position), control));
+        files(&mut app, Event::Clicked(Some(position), control));
+    }
+    assert_eq!(app.tab().folder.selected_count(), 2);
+    files(&mut app, Event::Pressed(Some(4), control));
+    assert_eq!(app.tab().folder.selected_count(), 2, "they may be dragged");
+    files(&mut app, Event::Unpicked(4));
+    assert_eq!(app.tab().folder.selected_count(), 1);
+}
+
+#[tokio::test]
 async fn folders_open_here_or_in_tabs() {
     let mut app = app();
     let projects = position(&app, "projects");

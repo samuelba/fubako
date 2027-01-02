@@ -70,6 +70,8 @@ pub enum Event {
     Pressed(Option<usize>, Modifiers),
     /// Pressed and let go again without dragging.
     Clicked(Option<usize>, Modifiers),
+    /// A selected file was clicked with Ctrl, to select it no longer.
+    Unpicked(usize),
     /// The name of the only selected file was clicked, and no double click came of it.
     NameClicked(usize),
     Opened(usize),
@@ -243,6 +245,8 @@ struct State {
     modifiers: Modifiers,
     press: Option<Press>,
     last_click: Option<Click>,
+    /// The press is with Ctrl on a file that was selected before.
+    unpicks: bool,
     /// The press is on the name of the file that was the only one selected before.
     on_name: bool,
     /// The file whose name was clicked, and when that is told.
@@ -419,6 +423,9 @@ impl<Message> Files<'_, Message> {
         state.last_click = Some(click);
         state.press = Some(Press::Down(hit, pointer));
         let plain = !state.modifiers.command() && !state.modifiers.shift();
+        state.unpicks = state.modifiers.control()
+            && !state.modifiers.shift()
+            && hit.is_some_and(|hit| self.folder.is_selected(hit.position));
         let to_front = state.in_front.is_some_and(|at| at.elapsed() < TO_FRONT);
         state.on_name = self.nameable
             && self.focused
@@ -1043,7 +1050,13 @@ impl<Message> Widget<Message, Theme, Renderer> for Files<'_, Message> {
                 match state.press.take() {
                     Some(Press::Down(hit, _)) => {
                         let position = hit.map(|hit| hit.position);
-                        self.tell(shell, Event::Clicked(position, state.modifiers));
+                        self.tell(
+                            shell,
+                            match position {
+                                Some(position) if state.unpicks => Event::Unpicked(position),
+                                _ => Event::Clicked(position, state.modifiers),
+                            },
+                        );
                         if let Some(position) = position.filter(|_| state.on_name) {
                             let at = Instant::now() + NAMING;
                             state.naming = Some((position, at));
@@ -1234,6 +1247,39 @@ mod tests {
         assert_eq!(counts(400, 0.0), [1, 2, 3, 2]);
         assert_eq!(counts(401, 0.0), [1; 4], "too slow");
         assert_eq!(counts(100, 7.0), [1; 4], "elsewhere");
+    }
+
+    #[tokio::test]
+    async fn a_selected_file_stays_so_until_a_click_with_control_is_over() {
+        let app = app(Mode::Grid);
+        let (icon, _) = places(&app);
+        let control = Input::Keyboard(keyboard::Event::ModifiersChanged(Modifiers::CTRL));
+        let position = icon + Vector::new(2.0 * DRAG_START, 0.0);
+        let moved = Input::Mouse(mouse::Event::CursorMoved { position });
+        let told = |at: Point, then: &[Input]| {
+            let _alone = alone();
+            let (size, view) = (app.tab().folder.size, app.files(app.tab(), true));
+            let mut window = Simulator::with_size(iced::Settings::default(), size, view);
+            window.point_at(at);
+            let _ = window.simulate([control.clone(), PRESS]);
+            window.point_at(position);
+            let _ = window.simulate(then.to_vec());
+            let told = window.into_messages().filter_map(|message| match message {
+                Message::Files(_, event) => Some(event),
+                _ => None,
+            });
+            told.collect::<Vec<_>>()
+        };
+        let pressed = Event::Pressed(Some(AT), Modifiers::CTRL);
+        assert_eq!(told(icon, &[RELEASE]), [pressed, Event::Unpicked(AT)]);
+        assert_eq!(told(icon, &[moved, RELEASE]), [pressed, Event::Dragged(AT)]);
+
+        let other = app.tab().folder.geometry().icon_place(AT + 1).center();
+        let events = [
+            Event::Pressed(Some(AT + 1), Modifiers::CTRL),
+            Event::Clicked(Some(AT + 1), Modifiers::CTRL),
+        ];
+        assert_eq!(told(other, &[RELEASE]), events, "it was not selected");
     }
 
     #[tokio::test]

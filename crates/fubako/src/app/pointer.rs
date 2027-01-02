@@ -95,7 +95,10 @@ impl App {
                 if modifiers.shift() {
                     folder.pick(position, Pick::Range);
                 } else if modifiers.control() {
-                    folder.pick(position, Pick::Toggle);
+                    // A selected one may be dragged with the others, so it is until it is let go.
+                    if !folder.is_selected(position) {
+                        folder.pick(position, Pick::Toggle);
+                    }
                 } else if folder.get(position).is_some() && !folder.is_selected(position) {
                     folder.pick(position, Pick::Only);
                 }
@@ -105,6 +108,11 @@ impl App {
             Event::Clicked(Some(position), modifiers) => {
                 if !modifiers.control() && !modifiers.shift() {
                     folder.pick(position, Pick::Only);
+                }
+            }
+            Event::Unpicked(position) => {
+                if folder.is_selected(position) {
+                    folder.pick(position, Pick::Toggle);
                 }
             }
             Event::Menu(Some(position), _) => {
