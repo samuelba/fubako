@@ -5,11 +5,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 use fubako_core::{Location, apps, entry, fold};
 use fubako_ui::icon::Icon;
 use fubako_ui::{Palette, space, widget};
-use iced::widget::{Column, column, container, row, scrollable, text, text_input};
+use iced::widget::{Column, column, container, row, scrollable, text};
 use iced::{Alignment, Element, Length, Task};
 
 use super::Event;
-use super::open_with::search_field;
+use super::open_with::{keep_typing, search_input};
 use crate::app::dialogs::dialog;
 use crate::app::programs::{Choice, Program};
 use crate::app::reorder::{Axis, reorder};
@@ -83,6 +83,7 @@ impl Programs {
             Event::Search(search) => {
                 self.search = search;
                 self.picked = None;
+                return keep_typing(&self.search);
             }
             Event::PickProgram(id) => self.picked = Some(id),
             Event::Change(change) => return self.change(&change),
@@ -139,12 +140,7 @@ impl Programs {
         palette: Palette,
         send: impl Fn(Event) -> Message + Copy + 'static,
     ) -> Element<'_, Message> {
-        let search = text_input("Search", &self.search)
-            .id(search_field())
-            .on_input(move |search| send(Event::Search(search)))
-            .size(14)
-            .padding(space::S)
-            .style(style::input(palette, false));
+        let search = search_input(&self.search, palette, None, send);
         let row = |program: &Program, listed: bool| {
             let chosen = self.picked.as_ref() == Some(&program.id);
             let pick = Event::PickProgram(program.id.clone());

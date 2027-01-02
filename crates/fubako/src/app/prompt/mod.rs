@@ -106,7 +106,10 @@ impl App {
             (Prompt::Compress(_), Event::Submit) => return self.pack(),
             (Prompt::Compress(compress), event) => compress.update(event),
             (Prompt::OpenWith(_), Event::Submit) => return self.open_with_chosen(),
-            (Prompt::OpenWith(open), event) => open.update(event),
+            (Prompt::OpenWith(open), event) => {
+                let task = open.update(event);
+                return task.map(move |event| Message::Prompt(number, event));
+            }
             (Prompt::Run(_), Event::Run { in_terminal }) => return self.run_file(in_terminal),
             (Prompt::Run(entry), Event::Show) => {
                 let file = entry.destination().clone();
