@@ -207,6 +207,7 @@ impl App {
         })
         .starred(|entry| self.favorites.contains(entry.destination()))
         .focused(in_use && self.path.is_none())
+        .nameable(self.settings.click_renames)
         .dimmed(!in_use);
         let files = match &self.drag {
             Some(drag) => {

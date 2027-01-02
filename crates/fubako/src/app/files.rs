@@ -2,13 +2,13 @@
 //! alike, and tells what the pointer does; [`Folder`] decides what that means.
 
 use std::collections::HashSet;
+use std::time::{Duration, Instant};
 
 use fubako_core::{Entry, Guard, Location};
 use fubako_ui::icon::Icon;
 use fubako_ui::widget::mix;
 use fubako_ui::{Palette, radius, space};
 use iced::advanced::image::{Image, Renderer as _};
-use iced::advanced::mouse::{Click, click};
 use iced::advanced::svg::{Renderer as _, Svg};
 use iced::advanced::text::Alignment;
 use iced::advanced::widget::{Tree, tree};
@@ -30,6 +30,13 @@ use crate::storage::views::Mode;
 
 /// How far the pointer moves before a press is a drag.
 const DRAG_START: f32 = 6.0;
+/// How long after a press another one makes a double click, and how far from it.
+const DOUBLE: Duration = Duration::from_millis(400);
+const DOUBLE_REACH: f32 = 6.0;
+/// How long after a click on a name it is taken not to become a double click.
+const NAMING: Duration = Duration::from_millis(500);
+/// A click this soon after the window came to the front was for that.
+const TO_FRONT: Duration = Duration::from_millis(200);
 /// The pixels a line of the wheel scrolls.
 const WHEEL: f32 = 60.0;
 
@@ -38,6 +45,13 @@ const IN_GRID: Setting = Setting {
     size: TEXT,
     align: Alignment::Center,
     lines: NAME_LINES,
+};
+
+/// And in the list.
+const IN_LIST: Setting = Setting {
+    size: TEXT,
+    align: Alignment::Left,
+    lines: 1,
 };
 
 /// What files can be dropped on here.
@@ -56,6 +70,8 @@ pub enum Event {
     Pressed(Option<usize>, Modifiers),
     /// Pressed and let go again without dragging.
     Clicked(Option<usize>, Modifiers),
+    /// The name of the only selected file was clicked, and no double click came of it.
+    NameClicked(usize),
     Opened(usize),
     MiddleClicked(usize),
     /// The context menu is wanted for a file or the folder, at a point of the window.
@@ -85,11 +101,14 @@ type Icons<'a> = Box<dyn Fn(&Entry, f32) -> Picture + 'a>;
 type Pictures<'a> = Box<dyn Fn(&Entry) -> Option<&'a Thumb> + 'a>;
 type Badges<'a> = Box<dyn Fn(&Entry) -> Option<(Icon, Color)> + 'a>;
 
+#[allow(clippy::struct_excessive_bools)] // each is set on its own
 pub struct Files<'a, Message> {
     folder: &'a Folder,
     palette: Palette,
     /// The keyboard goes here, so its place is marked.
     focused: bool,
+    /// A click on the name of the selected file is told.
+    nameable: bool,
     /// The pane is not the one in use.
     dimmed: bool,
     /// Files are being dragged over the window.
@@ -122,6 +141,7 @@ impl<'a, Message> Files<'a, Message> {
             folder,
             palette,
             focused: true,
+            nameable: false,
             dimmed: false,
             drag: false,
             target: None,
@@ -141,6 +161,11 @@ impl<'a, Message> Files<'a, Message> {
 
     pub fn focused(self, focused: bool) -> Self {
         Self { focused, ..self }
+    }
+
+    /// Tells of a click on the name of the selected file.
+    pub fn nameable(self, nameable: bool) -> Self {
+        Self { nameable, ..self }
     }
 
     /// With a picture for the files that `thumb` has one for, in a window with this scale.
@@ -178,6 +203,29 @@ impl<'a, Message> Files<'a, Message> {
     }
 }
 
+/// A press of the left button.
+#[derive(Debug, Clone, Copy)]
+struct Click {
+    at: Point,
+    time: Instant,
+    /// How many there were in a row; the third begins no double click.
+    count: u8,
+}
+
+impl Click {
+    fn after(previous: Option<Self>, at: Point, time: Instant) -> Self {
+        let in_a_row = |click: &Self| {
+            click.at.distance(at) < DOUBLE_REACH && time.duration_since(click.time) <= DOUBLE
+        };
+        let count = match previous.filter(in_a_row).map(|click| click.count) {
+            None => 1,
+            Some(2) => 3,
+            Some(_) => 2,
+        };
+        Self { at, time, count }
+    }
+}
+
 /// What the pressed left button is doing.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Press {
@@ -195,6 +243,12 @@ struct State {
     modifiers: Modifiers,
     press: Option<Press>,
     last_click: Option<Click>,
+    /// The press is on the name of the file that was the only one selected before.
+    on_name: bool,
+    /// The file whose name was clicked, and when that is told.
+    naming: Option<(usize, Instant)>,
+    /// When the window came to the front.
+    in_front: Option<Instant>,
     /// The band as last told.
     band: Option<Rectangle>,
     /// What files are dragged over, as last told.
@@ -278,6 +332,39 @@ impl<Message> Files<'_, Message> {
         geometry.tile(position, labels.size(renderer, name, IN_GRID, width))
     }
 
+    /// Whether a click there is on the name of the only selected file.
+    fn is_on_name(
+        &self,
+        renderer: &Renderer,
+        labels: &Labels,
+        bounds: Rectangle,
+        pointer: Point,
+        position: usize,
+    ) -> bool {
+        const AROUND: f32 = 3.0;
+        if !self.folder.is_selected(position) || self.folder.selected_count() != 1 {
+            return false;
+        }
+        let columns = self.columns(bounds.width);
+        let place = self.folder.geometry();
+        let place = place.name_place(position, name_end(&columns));
+        let list = self.folder.view.mode == Mode::List;
+        let setting = if list { IN_LIST } else { IN_GRID };
+        let name = self.folder.entry(position).title();
+        let size = labels.size(renderer, name, setting, place.width);
+        let name = Rectangle {
+            x: if list {
+                place.x
+            } else {
+                place.center_x() - size.width / 2.0
+            },
+            width: size.width.min(place.width),
+            height: if list { place.height } else { size.height },
+            ..place
+        };
+        name.expand(AROUND).contains(self.inside(bounds, pointer))
+    }
+
     /// A point of the window as one of the folder.
     fn inside(&self, bounds: Rectangle, pointer: Point) -> Point {
         Point::new(
@@ -328,12 +415,21 @@ impl<Message> Files<'_, Message> {
             return;
         }
         let hit = self.hit(renderer, &state.labels, bounds, pointer);
-        let click = Click::new(pointer, Button::Left, state.last_click);
+        let click = Click::after(state.last_click, pointer, Instant::now());
         state.last_click = Some(click);
         state.press = Some(Press::Down(hit, pointer));
         let plain = !state.modifiers.command() && !state.modifiers.shift();
+        let to_front = state.in_front.is_some_and(|at| at.elapsed() < TO_FRONT);
+        state.on_name = self.nameable
+            && self.focused
+            && !to_front
+            && state.modifiers.is_empty()
+            && click.count == 1
+            && hit.is_some_and(|hit| {
+                self.is_on_name(renderer, &state.labels, bounds, pointer, hit.position)
+            });
         match hit {
-            Some(hit) if click.kind() == click::Kind::Double && plain => {
+            Some(hit) if click.count == 2 && plain => {
                 state.press = None;
                 self.tell(shell, Event::Opened(hit.position));
             }
@@ -341,6 +437,30 @@ impl<Message> Files<'_, Message> {
                 let position = hit.map(|hit| hit.position);
                 self.tell(shell, Event::Pressed(position, state.modifiers));
             }
+        }
+    }
+
+    /// Tells of a click on a name once its time has come, unless something else comes first.
+    fn follow_naming(&self, state: &mut State, event: &Input, shell: &mut Shell<'_, Message>) {
+        match event {
+            Input::Window(window::Event::Focused) => {
+                state.in_front = Some(Instant::now());
+                state.on_name = false;
+            }
+            Input::Window(window::Event::Unfocused)
+            | Input::Mouse(mouse::Event::ButtonPressed(_) | mouse::Event::WheelScrolled { .. })
+            | Input::Keyboard(keyboard::Event::KeyPressed { .. }) => state.naming = None,
+            _ => {}
+        }
+        let Some((position, at)) = state.naming else {
+            return;
+        };
+        match event {
+            Input::Window(window::Event::RedrawRequested(now)) if *now >= at => {
+                state.naming = None;
+                self.tell(shell, Event::NameClicked(position));
+            }
+            _ => shell.request_redraw_at(at),
         }
     }
 
@@ -476,15 +596,7 @@ impl<Message> Files<'_, Message> {
         if list {
             name.width -= self.draw_marks(renderer, entry, name, scene.view);
         }
-        let setting = if list {
-            Setting {
-                size: TEXT,
-                align: Alignment::Left,
-                lines: 1,
-            }
-        } else {
-            IN_GRID
-        };
+        let setting = if list { IN_LIST } else { IN_GRID };
         let (labels, view) = (scene.labels, scene.view);
         labels.draw(renderer, entry.title(), setting, name, color, view);
         if list {
@@ -884,6 +996,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Files<'_, Message> {
         } else {
             state.over = None;
         }
+        self.follow_naming(state, event, shell);
         match event {
             Input::Window(window::Event::RedrawRequested(_)) => {
                 if self.folder.size != bounds.size() {
@@ -931,6 +1044,11 @@ impl<Message> Widget<Message, Theme, Renderer> for Files<'_, Message> {
                     Some(Press::Down(hit, _)) => {
                         let position = hit.map(|hit| hit.position);
                         self.tell(shell, Event::Clicked(position, state.modifiers));
+                        if let Some(position) = position.filter(|_| state.on_name) {
+                            let at = Instant::now() + NAMING;
+                            state.naming = Some((position, at));
+                            shell.request_redraw_at(at);
+                        }
                     }
                     Some(Press::Band(_)) => self.tell(shell, Event::BandEnded),
                     Some(Press::Bar(_)) => shell.request_redraw(),
@@ -1021,3 +1139,137 @@ impl<'a, Message: 'a> From<Files<'a, Message>> for Element<'a, Message> {
 
 /// The height of the list's header.
 pub const HEADER: f32 = LINE + 13.0;
+
+#[cfg(test)]
+mod tests {
+    use iced::keyboard::key::{Code, Named, Physical};
+    use iced_test::Simulator;
+
+    use super::*;
+    use crate::app::folder::Pick;
+    use crate::app::preview::{alone, demo};
+    use crate::app::{App, Message};
+
+    const AT: usize = 4;
+    const PRESS: Input = Input::Mouse(mouse::Event::ButtonPressed(Button::Left));
+    const RELEASE: Input = Input::Mouse(mouse::Event::ButtonReleased(Button::Left));
+
+    fn app(mode: Mode) -> App {
+        let mut app = demo(Palette::DARK);
+        app.settings.click_renames = true;
+        let folder = &mut app.tab_mut().folder;
+        folder.view.mode = mode;
+        folder.pick(AT, Pick::Only);
+        app
+    }
+
+    /// The middle of the icon and the start of the name.
+    fn places(app: &App) -> (Point, Point) {
+        let folder = &app.tab().folder;
+        let geometry = folder.geometry();
+        let name = geometry.name_place(AT, 300.0);
+        let name = match folder.view.mode {
+            Mode::Grid => Point::new(name.center_x(), name.y + LINE / 2.0),
+            Mode::List => Point::new(name.x + 4.0, name.center_y()),
+        };
+        (geometry.icon_place(AT).center(), name)
+    }
+
+    /// Whether the name counts as clicked some time after these events at a point.
+    fn names(app: &App, at: Point, events: Vec<Input>) -> bool {
+        let _alone = alone();
+        let (size, view) = (app.tab().folder.size, app.files(app.tab(), true));
+        let mut window = Simulator::with_size(iced::Settings::default(), size, view);
+        window.point_at(at);
+        let _ = window.simulate(events);
+        let soon = window::Event::RedrawRequested(Instant::now());
+        let later = window::Event::RedrawRequested(Instant::now() + NAMING);
+        let _ = window.simulate([Input::Window(soon), Input::Window(later)]);
+        let told: Vec<_> = window
+            .into_messages()
+            .filter_map(|message| match message {
+                Message::Files(_, Event::NameClicked(position)) => Some(position),
+                _ => None,
+            })
+            .collect();
+        assert!(told.is_empty() || told == [AT]);
+        !told.is_empty()
+    }
+
+    #[tokio::test]
+    async fn a_click_on_the_name_of_the_selected_file_is_told() {
+        for mode in [Mode::Grid, Mode::List] {
+            let mut app = app(mode);
+            let (icon, name) = places(&app);
+            assert!(names(&app, name, vec![PRESS, RELEASE]), "{mode:?}");
+            assert!(!names(&app, name, vec![PRESS]), "it may be a drag");
+            assert!(!names(&app, icon, vec![PRESS, RELEASE]), "{mode:?}");
+
+            app.tab_mut().folder.pick(AT + 1, Pick::Toggle);
+            assert!(!names(&app, name, vec![PRESS, RELEASE]), "one of two");
+            app.tab_mut().folder.clear_selection();
+            assert!(!names(&app, name, vec![PRESS, RELEASE]), "the first click");
+
+            app.tab_mut().folder.pick(AT, Pick::Only);
+            app.settings.click_renames = false;
+            assert!(!names(&app, name, vec![PRESS, RELEASE]), "it is not wanted");
+        }
+    }
+
+    #[test]
+    fn two_clicks_within_a_moment_are_a_double_click() {
+        let (here, start) = (Point::new(50.0, 50.0), Instant::now());
+        let counts = |pause: u64, step: f32| {
+            let mut last = None;
+            [0, 1, 2, 3].map(|number| {
+                let time = start + Duration::from_millis(pause) * number;
+                let click = Click::after(last, here, time);
+                last = Some(Click {
+                    at: here + Vector::new(step, 0.0),
+                    ..click
+                });
+                click.count
+            })
+        };
+        assert_eq!(counts(400, 0.0), [1, 2, 3, 2]);
+        assert_eq!(counts(401, 0.0), [1; 4], "too slow");
+        assert_eq!(counts(100, 7.0), [1; 4], "elsewhere");
+    }
+
+    #[tokio::test]
+    async fn what_comes_after_a_click_on_a_name_calls_it_off() {
+        let app = app(Mode::Grid);
+        let (_, name) = places(&app);
+        let escape = keyboard::Key::Named(Named::Escape);
+        let key = keyboard::Event::KeyPressed {
+            key: escape.clone(),
+            modified_key: escape,
+            physical_key: Physical::Code(Code::Escape),
+            location: keyboard::Location::Standard,
+            modifiers: Modifiers::empty(),
+            text: None,
+            repeat: false,
+        };
+        let delta = mouse::ScrollDelta::Lines { x: 0.0, y: -1.0 };
+        let scrolled = Input::Mouse(mouse::Event::WheelScrolled { delta });
+        for (after, why) in [
+            (vec![scrolled], "scrolling"),
+            (vec![PRESS, RELEASE], "a double click"),
+            (vec![Input::Keyboard(key)], "a key"),
+            (vec![Input::Window(window::Event::Unfocused)], "leaving"),
+        ] {
+            let events = [vec![PRESS, RELEASE], after].concat();
+            assert!(!names(&app, name, events), "{why}");
+        }
+        let focused = Input::Window(window::Event::Focused);
+        for events in [
+            [focused.clone(), PRESS, RELEASE],
+            [PRESS, focused.clone(), RELEASE],
+        ] {
+            assert!(!names(&app, name, events.into()), "it was for the window");
+        }
+        let control = keyboard::Event::ModifiersChanged(Modifiers::CTRL);
+        let events = vec![Input::Keyboard(control), PRESS, RELEASE];
+        assert!(!names(&app, name, events), "it changes the selection");
+    }
+}

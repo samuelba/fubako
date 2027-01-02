@@ -130,7 +130,7 @@ These are the usual ones. You can give a command other keys, or several, in the 
 | Ctrl+1, Ctrl+2 | Icons, list |
 | Ctrl++, Ctrl+−, Ctrl+0 | Larger, smaller, as before |
 | Ctrl+H | Hidden files |
-| F2 | Rename |
+| F2 | Rename; with a setting, also a second click on the name of the selected file |
 | Del, Shift+Del | Trash, delete for good |
 | Ctrl+Z, Ctrl+Y | Undo, redo |
 | Ctrl+M | Make a link |
