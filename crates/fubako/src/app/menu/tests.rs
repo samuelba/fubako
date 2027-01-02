@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use fubako_core::Location;
 use fubako_ui::icon::Icon;
 use iced::Point;
@@ -448,7 +450,7 @@ fn programs_arrive_while_the_menu_is_open() {
     let items = contents::for_files(&[&file], &facts(&here, &[]));
     let mut menu = Menu::new(Point::ORIGIN, items);
     let editor = Program::named("editor");
-    let programs = contents::programs(&[editor], &[file.location]);
+    let programs = contents::programs(&[editor], &[file.location], None);
     menu.fill(contents::OPEN_WITH, programs);
     let _ = menu.key(&Key::Character("o".into()));
     let _ = menu.key(&Key::Character("o".into()));
@@ -457,6 +459,19 @@ fn programs_arrive_while_the_menu_is_open() {
         panic!("{menu:?}");
     };
     assert_eq!((id.as_str(), files.len()), ("editor.desktop", 1));
+}
+
+#[test]
+fn the_programs_of_one_kind_can_be_changed() {
+    let changes = |kind: Option<&Arc<str>>| {
+        let items = contents::programs(&[], &[], kind);
+        items.iter().filter_map(Item::entry).any(|entry| {
+            matches!(&entry.does, Does::Send(message)
+                if matches!(&**message, Message::EditPrograms(kind) if &**kind == "inode/directory"))
+        })
+    };
+    assert!(changes(Some(&"inode/directory".into())));
+    assert!(!changes(None), "they are of several kinds");
 }
 
 #[test]

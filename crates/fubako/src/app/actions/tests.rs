@@ -53,6 +53,15 @@ fn right_click(app: &mut App, name: Option<&str>) {
 }
 
 #[tokio::test]
+async fn programs_changed_from_the_menu_do_not_lead_to_properties() {
+    let mut app = app();
+    let _ = app.update(Message::EditPrograms("inode/directory".into()));
+    assert!(matches!(app.prompt, Some(Prompt::Kind(_))));
+    named(&mut app, Named::Escape);
+    assert!(app.prompt.is_none(), "it came from no properties");
+}
+
+#[tokio::test]
 async fn a_right_click_selects_the_file_it_is_for() {
     let mut app = app();
     select(&mut app, &["main.rs", "notes.md"]);
@@ -86,7 +95,7 @@ async fn late_programs_are_not_for_the_next_menu() {
     let first = app.menus;
     right_click(&mut app, Some("talk.odp"));
     let before = format!("{:?}", app.menu);
-    let offer = Offer::Programs(Vec::new(), Vec::new());
+    let offer = Offer::Programs(Vec::new(), Vec::new(), None);
     let _ = app.update(Message::Offered(first, offer.clone()));
     assert_eq!(format!("{:?}", app.menu), before);
     let _ = app.update(Message::Offered(app.menus, offer));

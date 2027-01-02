@@ -174,7 +174,7 @@ pub fn open_address(address: &str, token: Option<&str>) -> Result<()> {
 /// The programs for a MIME type, and all others.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Choice {
-    /// Those that say they open it or were added to it, the usual one first if there is any.
+    /// Those that open it, the usual one first if there is any.
     pub listed: Vec<App>,
     pub others: Vec<App>,
     /// The first of them is the one files are opened in.
@@ -182,15 +182,9 @@ pub struct Choice {
 }
 
 pub fn choice(content_type: &str) -> Choice {
-    let usual = gio::AppInfo::default_for_type(content_type, false);
-    let has_usual = usual.is_some();
-    let mut known = HashSet::new();
-    let listed: Vec<App> = usual
-        .into_iter()
-        .chain(gio::AppInfo::recommended_for_type(content_type))
-        .filter_map(|info| App::of(&info))
-        .filter(|app| known.insert(app.id.clone()))
-        .collect();
+    let has_usual = gio::AppInfo::default_for_type(content_type, false).is_some();
+    let listed = for_type(content_type);
+    let known: HashSet<&String> = listed.iter().map(|app| &app.id).collect();
     let mut others = all();
     others.retain(|app| !known.contains(&app.id));
     Choice {
@@ -203,6 +197,51 @@ pub fn choice(content_type: &str) -> Choice {
 /// Adds the program with this `id` to those for a MIME type.
 pub fn add(id: &str, content_type: &str) -> Result<()> {
     Ok(find(id)?.add_supports_type(content_type)?)
+}
+
+/// Takes the program with this `id` off those for a MIME type. If it is the usual one, the next
+/// takes its place.
+pub fn remove(id: &str, content_type: &str) -> Result<()> {
+    find(id)?.remove_supports_type(content_type)?;
+    // GIO goes on using a default that was removed.
+    let usual = gio::AppInfo::default_for_type(content_type, false);
+    if usual.is_none_or(|usual| usual.id().as_deref() != Some(id)) {
+        return Ok(());
+    }
+    let next = for_type(content_type).into_iter().find(|app| app.id != id);
+    match next {
+        Some(next) => make_default(&next.id, content_type),
+        None => remove_last(id, content_type),
+    }
+}
+
+/// Removes the only program left for a MIME type. Its being the default can only be forgotten
+/// together with the other programs being removed, so those are removed once more.
+fn remove_last(id: &str, content_type: &str) -> Result<()> {
+    reset(content_type);
+    for app in for_type(content_type) {
+        find(&app.id)?.remove_supports_type(content_type)?;
+    }
+    if gio::AppInfo::default_for_type(content_type, false).is_none() {
+        return Ok(());
+    }
+    make_default(id, content_type)?;
+    let words = "The system has a default for this kind, so one program has to stay";
+    Err(Error::Other(words.to_owned()))
+}
+
+/// Puts the programs with these `ids` into this order for a MIME type. The first is the usual one.
+pub fn arrange(ids: &[String], content_type: &str) -> Result<()> {
+    // The one used last comes first.
+    for id in ids.iter().rev() {
+        find(id)?.set_as_last_used_for_type(content_type)?;
+    }
+    let usual = gio::AppInfo::default_for_type(content_type, false);
+    let usual = usual.and_then(|usual| usual.id());
+    match ids.first() {
+        Some(first) if usual.as_deref() != Some(first) => make_default(first, content_type),
+        _ => Ok(()),
+    }
 }
 
 /// Forgets what the user chose for a MIME type, so that the system's choice counts again.
@@ -255,6 +294,7 @@ mod tests {
         assert_eq!(open_in(id, &[], None), Err(Error::NotFound));
         assert_eq!(make_default(id, "text/plain"), Err(Error::NotFound));
         assert_eq!(add(id, "text/plain"), Err(Error::NotFound));
+        assert_eq!(remove(id, "text/plain"), Err(Error::NotFound));
     }
 
     #[test]

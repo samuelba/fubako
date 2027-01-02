@@ -89,7 +89,7 @@ no answer. When there is one, a notice offers
 | **Launchers** | Desktop files show the name and icon of their program and start it, once you trust them. The first time, Fubako asks. Those installed for all users are trusted already. |
 | **Properties** | Alt+Enter shows size, dates and permissions, calculates the SHA-256 checksum, and sets the program that opens files of this kind. |
 | **Preview** | Space shows the selected file: pictures, text with colors, Markdown, music tags, what is in an archive, how large a folder is, and the thumbnails of videos, PDFs and documents. |
-| **Programs** | **Run** and **Run in Terminal** in the context menu start files that are marked as executable, and **Open in Editor** shows a script. |
+| **Programs** | **Run** and **Run in Terminal** in the context menu start files that are marked as executable, and **Open in Editor** shows a script. **Open With → Edit List…** adds and removes the programs for a kind of file or for folders. Drag them into another order; the first is the default. |
 | **AppImages** | They show the icon of their program, and opening one that is marked as executable starts it. On disks that mark every file so, such as FAT and NTFS, Fubako asks first, as it does for other programs. |
 | **Archives** | Compress to zip, 7z or tar, with a password for the first two. Extract here or to a folder, also RAR, ISO and others if a program for them is installed. |
 | **Network** | Windows shares, SFTP, WebDAV and FTP, with the login kept in the keyring if you like. Drives and phones are in the sidebar, with a bar that shows how full they are. |

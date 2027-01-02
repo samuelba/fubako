@@ -2,6 +2,8 @@
 //! when it is not possible now, so that they stay where they are; those that never make sense
 //! for what was clicked are left out.
 
+use std::sync::Arc;
+
 use fubako_archive::Format;
 use fubako_core::devices::Device;
 use fubako_core::entry::plain;
@@ -562,8 +564,8 @@ fn looking() -> Vec<Item> {
     vec![Item::Entry(entry(Icon::Waiting, "Looking…", Does::Nothing))]
 }
 
-/// The submenu to open `files` in one of `programs`.
-pub fn programs(programs: &[Program], files: &[Location]) -> Vec<Item> {
+/// The submenu to open `files` in one of `programs`, which can be changed if all are of one `kind`.
+pub fn programs(programs: &[Program], files: &[Location], kind: Option<&Arc<str>>) -> Vec<Item> {
     let open = |program: &Program| {
         let message = Message::OpenIn(program.id.clone(), program.name.clone(), files.to_vec());
         Some(Entry {
@@ -572,9 +574,16 @@ pub fn programs(programs: &[Program], files: &[Location]) -> Vec<Item> {
         })
     };
     let other = command(Icon::More, "Other Program…", Command::OpenWith).bare();
+    let edit = kind.map(|kind| {
+        sends(
+            Icon::Edit,
+            "Edit List…",
+            Message::EditPrograms(kind.clone()),
+        )
+    });
     Groups::default()
         .with(programs.iter().take(MOST_PROGRAMS).map(open))
-        .with([Some(other)])
+        .with([Some(other), edit])
         .0
 }
 

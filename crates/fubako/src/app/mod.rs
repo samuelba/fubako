@@ -322,6 +322,8 @@ pub enum Message {
     AsRoot(Result<Location, Error>),
     /// Opens files in the program with this id and name.
     OpenIn(String, String, Vec<Location>),
+    /// Shows the programs for a MIME type, to change them.
+    EditPrograms(Arc<str>),
     OpenWindow(Location),
     /// Whether a file that is to be opened is a program.
     CanRun(Box<Entry>, opening::Runs),

@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use fubako_core::apps;
@@ -36,7 +37,8 @@ const READING: Duration = Duration::from_millis(100);
 /// What the entries of a menu were waiting for.
 #[derive(Debug, Clone)]
 pub enum Offer {
-    Programs(Vec<Program>, Vec<Location>),
+    /// The programs for these files, and their MIME type if it is one.
+    Programs(Vec<Program>, Vec<Location>, Option<Arc<str>>),
     Templates(Vec<Template>),
 }
 
@@ -51,8 +53,9 @@ impl App {
             Message::Offered(number, offer) if number == self.menus => {
                 if let Some(menu) = &mut self.menu {
                     match offer {
-                        Offer::Programs(programs, files) => {
-                            let items = contents::programs(&programs, &files).into_iter();
+                        Offer::Programs(programs, files, kind) => {
+                            let items = contents::programs(&programs, &files, kind.as_ref());
+                            let items = items.into_iter();
                             let items = items.map(|item| item.with_keys(&self.bindings));
                             menu.fill(contents::OPEN_WITH, items.collect());
                         }
@@ -62,6 +65,7 @@ impl App {
                     }
                 }
             }
+            Message::EditPrograms(kind) => return self.show_programs(kind, Vec::new()),
             Message::PlaceMenu(place) => self.place_menu(&place),
             Message::StepMenu(folder) => self.step_menu(&folder),
             Message::HeaderMenu(at) => self.header_menu(at),
@@ -238,8 +242,10 @@ impl App {
             kinds.dedup();
             let scale = self.thumbs.scale;
             let lookup = work::run(move || {
-                let kinds: Vec<&str> = kinds.iter().map(AsRef::as_ref).collect();
-                Offer::Programs(programs::dress(apps::for_types(&kinds), scale), files)
+                let types: Vec<&str> = kinds.iter().map(AsRef::as_ref).collect();
+                let programs = programs::dress(apps::for_types(&types), scale);
+                let only = kinds.pop().filter(|_| kinds.is_empty());
+                Offer::Programs(programs, files, only)
             });
             (items, Task::future(lookup))
         };

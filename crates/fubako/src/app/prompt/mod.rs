@@ -9,6 +9,8 @@ pub mod properties;
 pub mod rename;
 mod run;
 
+use std::sync::Arc;
+
 use fubako_core::details::{Amount, Details};
 use fubako_core::ops::Request;
 use fubako_core::{Entry, Error, Location};
@@ -56,8 +58,8 @@ pub enum Event {
     Search(String),
     Pick(usize),
     PickProgram(String),
-    /// The programs for a kind of file, and what went wrong with changing them.
-    Choice(Choice, Option<String>),
+    /// The programs for a kind of file after this many changes, and what went wrong with the last.
+    Choice(u64, Choice, Option<String>),
     Change(kind::Change),
     /// The program files of this kind are opened in.
     Usual(Option<Program>),
@@ -122,10 +124,7 @@ impl App {
                 let Some((kind, files)) = properties.of_kind() else {
                     return Task::none();
                 };
-                let (programs, look) = kind::Programs::new(kind, files, self.thumbs.scale);
-                let number = self.show_prompt(Prompt::Kind(programs));
-                let look = look.map(move |event| Message::Prompt(number, event));
-                return Task::batch([look, operation::focus(open_with::search_field())]);
+                return self.show_programs(kind, files);
             }
             (Prompt::Kind(_), Event::Submit) => return self.leave_prompt(),
             (Prompt::Kind(programs), event) => {
@@ -170,10 +169,20 @@ impl App {
         self.prompts
     }
 
+    /// Shows the programs for a kind of file, to go back to the properties of `files` if any.
+    pub(super) fn show_programs(&mut self, kind: Arc<str>, files: Vec<Location>) -> Task<Message> {
+        let (programs, look) = kind::Programs::new(kind, files, self.thumbs.scale);
+        let number = self.show_prompt(Prompt::Kind(programs));
+        let look = look.map(move |event| Message::Prompt(number, event));
+        Task::batch([look, operation::focus(open_with::search_field())])
+    }
+
     /// Closes the prompt, or goes back to the one it came from.
     pub(super) fn leave_prompt(&mut self) -> Task<Message> {
         match self.prompt.take() {
-            Some(Prompt::Kind(programs)) => self.show_properties(programs.files),
+            Some(Prompt::Kind(programs)) if !programs.files.is_empty() => {
+                self.show_properties(programs.files)
+            }
             _ => Task::none(),
         }
     }
