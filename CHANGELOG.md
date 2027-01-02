@@ -5,11 +5,10 @@
 
 ### Features
 
-* clear the search for programs with a button ([3133b3a](https://github.com/samuelba/fubako/commit/3133b3aed65636a28f7ccbbf36c68c71787d0cd6))
-* clear the search for programs with a button ([819f5a3](https://github.com/samuelba/fubako/commit/819f5a365f19d60008663d0f2487409722153868))
-* copy files that are dragged with Ctrl held down ([e54569f](https://github.com/samuelba/fubako/commit/e54569f0949bec07b0ff8588ae9183474f36f05b))
-* edit the programs in Open With for a kind of file or for folders ([027107c](https://github.com/samuelba/fubako/commit/027107c523b89d83f4196b8d74c51e3d2f965680))
-* rename with a second click on the name of a selected file ([339d1ee](https://github.com/samuelba/fubako/commit/339d1eecf7196640b2f53c97d6a63f56a22ef595))
+* clear the search for programs with a button (@samuelba) ([819f5a3](https://github.com/samuelba/fubako/commit/819f5a365f19d60008663d0f2487409722153868))
+* copy files that are dragged with Ctrl held down (@samuelba) ([e54569f](https://github.com/samuelba/fubako/commit/e54569f0949bec07b0ff8588ae9183474f36f05b))
+* edit the programs in Open With for a kind of file or for folders (@samuelba) ([027107c](https://github.com/samuelba/fubako/commit/027107c523b89d83f4196b8d74c51e3d2f965680))
+* rename with a second click on the name of a selected file (@samuelba) ([339d1ee](https://github.com/samuelba/fubako/commit/339d1eecf7196640b2f53c97d6a63f56a22ef595))
 
 ## [0.5.0](https://github.com/samuelba/fubako/compare/v0.4.0...v0.5.0) (2027-01-02)
 
