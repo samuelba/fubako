@@ -5,6 +5,7 @@ use std::time::Duration;
 use fubako_core::Location;
 use fubako_core::ops::{self, Request};
 use fubako_ui::art;
+use iced::keyboard::Modifiers;
 use iced::{Point, Task, window};
 
 use super::files::Spot;
@@ -98,6 +99,21 @@ fn usual(files: &[Location], into: &Location) -> Action {
 }
 
 impl App {
+    pub(super) fn modifiers_changed(&mut self, modifiers: Modifiers) -> Task<Message> {
+        self.modifiers = modifiers;
+        self.propose()
+    }
+
+    /// What a drop into `target` does where it does `usual` without keys. Some compositors leave
+    /// the keys to the window; the others keep them to themselves and decide.
+    fn action_for(&self, target: &Location, usual: Action) -> Action {
+        if self.modifiers.control() && !target.is_trash() {
+            Action::Copy
+        } else {
+            usual
+        }
+    }
+
     pub(super) fn transfer(&mut self, event: transfer::Event) -> Task<Message> {
         use transfer::Event;
         match event {
@@ -192,8 +208,9 @@ impl App {
             device.propose(None);
             return Task::none();
         };
-        if self.choosing.is_some() {
-            // They are only shown, so whoever drags them is to keep them.
+        // Where they are only shown, whoever drags them is to keep them.
+        let copies = self.action_for(&target, Action::Move) == Action::Copy;
+        if self.choosing.is_some() || copies {
             return Task::done(Message::Proposed(target, Action::Copy));
         }
         let (files, asked) = (drag.files.clone(), target.clone());
@@ -206,7 +223,7 @@ impl App {
         if let (Some(drag), Some(device)) = (&self.drag, &self.device)
             && drag.target() == Some(target)
         {
-            device.propose(Some(action));
+            device.propose(Some(self.action_for(target, action)));
         }
     }
 
@@ -251,11 +268,14 @@ impl App {
             window::scale_factor(id).then(move |factor| {
                 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // 1 to 4
                 let scale = factor.ceil().clamp(1.0, 4.0) as u32;
-                let picture = art::stack(&arts, PICTURE, scale).map(|(side, pixels)| Picture {
+                let drawn = |copies| art::stack(&arts, PICTURE, scale, copies);
+                let picture = drawn(false).zip(drawn(true));
+                let picture = picture.map(|((side, pixels), (_, copying))| Picture {
                     width: side,
                     height: side,
                     scale,
                     pixels,
+                    copying,
                 });
                 let (device, files) = (device.clone(), files.clone());
                 window::run(id, move |window| {
@@ -292,6 +312,18 @@ mod tests {
         }
         drag.over = Location::from_uri("recent:///").map(|recent| (Zone::Side(0, 0), recent));
         assert_eq!(drag.target(), None);
+    }
+
+    #[tokio::test]
+    async fn control_copies_except_into_the_trash() {
+        let mut app = crate::app::preview::demo(fubako_ui::Palette::DARK);
+        let (folder, trash) = (at("/a"), Location::from_uri("trash:///").unwrap());
+        assert_eq!(app.action_for(&folder, Action::Move), Action::Move);
+        let _ = app.update(Message::Modifiers(Modifiers::CTRL));
+        assert_eq!(app.action_for(&folder, Action::Move), Action::Copy);
+        assert_eq!(app.action_for(&trash, Action::Move), Action::Move);
+        let _ = app.update(Message::Modifiers(Modifiers::empty()));
+        assert_eq!(app.action_for(&folder, Action::Move), Action::Move);
     }
 
     #[test]

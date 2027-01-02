@@ -937,8 +937,8 @@ async fn prompts_draw_in_both_schemes() {
             has_usual: true,
         };
         for event in [
-            prompt::Event::Choice(choice, None),
-            prompt::Event::PickProgram("Files.desktop".to_owned()),
+            prompt::Event::Choice(0, choice, None),
+            prompt::Event::PickProgram("Viewer.desktop".to_owned()),
         ] {
             let _ = app.update(Message::Prompt(app.prompts, event));
         }

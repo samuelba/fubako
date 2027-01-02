@@ -332,6 +332,12 @@ impl App {
                 Edit::Typing
             ),
             look.switch(
+                "Rename with a second click on the name",
+                "When the file is selected already and it is no double click.",
+                settings.click_renames,
+                Some(Edit::ClickRenames)
+            ),
+            look.switch(
                 "Complete names of files in the path",
                 "Otherwise only those of folders.",
                 settings.complete_files,

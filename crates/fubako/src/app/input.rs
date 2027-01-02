@@ -124,6 +124,9 @@ pub(super) fn input(input: Input, status: event::Status, _: window::Id) -> Optio
                 Some(Message::Key(key, physical_key, modifiers, text))
             }
         },
+        Input::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
+            Some(Message::Modifiers(modifiers))
+        }
         Input::Window(window::Event::Unfocused) => Some(Message::Unfocused),
         Input::Window(window::Event::Rescaled(scale)) => {
             Some(Message::Thumbs(thumbs::Event::Rescaled(scale)))

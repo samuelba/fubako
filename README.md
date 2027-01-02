@@ -83,13 +83,13 @@ no answer. When there is one, a notice offers
 | **Toolbar** | Buttons for the sidebar, a new tab, a terminal in the folder, the search, the views, a second pane and the preview. Hide those you do not need in the settings under **Toolbar**. In a narrow window, some make room for the path. |
 | **Menu** | The button at the end of the toolbar, or F10: make a folder or file, paste, undo, reload, search everywhere, and the settings. |
 | **Views** | Icons or a list, tabs, and two panes with F3 or **Open in Other Pane**. Drag tabs to put them in another order. Right-click the header of a list to choose its columns, such as the owner, the permissions or when a file was made. Each folder keeps the look you gave it. |
-| **Files** | Copying, moving and deleting run in the background, with progress, and ask what to do when a name is taken. Drop files on a folder, a tab, the sidebar or a part of the path, or choose a folder with **Copy to…** and **Move to…** in the context menu. Copying, moving, renaming and the trash can be undone. In the trash, a banner restores the selected files or empties it, and **Restore To…** in the context menu puts files into another folder. Select several files and press F2 to rename them all, with a preview of the new names. |
+| **Files** | Copying, moving and deleting run in the background, with progress, and ask what to do when a name is taken. Drop files on a folder, a tab, the sidebar or a part of the path, with Ctrl held down to copy them, which a plus at the pointer tells, or choose a folder with **Copy to…** and **Move to…** in the context menu. Copying, moving, renaming and the trash can be undone. In the trash, a banner restores the selected files or empties it, and **Restore To…** in the context menu puts files into another folder. Select several files and press F2 to rename them all, with a preview of the new names. |
 | **Pins** | **Pin to Top** in the context menu puts files and folders before the others in their folder, with a badge. They are shared with Nemo, and stay with a file that is renamed or moved. |
 | **Favorites** | **Add to Favorites** marks files and folders with a star, and **Favorites** in the sidebar lists all of them, wherever they are. A search in there looks through them. They are shared with Nemo where that is installed, and follow files that Fubako renames or moves. |
 | **Launchers** | Desktop files show the name and icon of their program and start it, once you trust them. The first time, Fubako asks. Those installed for all users are trusted already. |
 | **Properties** | Alt+Enter shows size, dates and permissions, calculates the SHA-256 checksum, and sets the program that opens files of this kind. |
 | **Preview** | Space shows the selected file: pictures, text with colors, Markdown, music tags, what is in an archive, how large a folder is, and the thumbnails of videos, PDFs and documents. |
-| **Programs** | **Run** and **Run in Terminal** in the context menu start files that are marked as executable, and **Open in Editor** shows a script. |
+| **Programs** | **Run** and **Run in Terminal** in the context menu start files that are marked as executable, and **Open in Editor** shows a script. **Open With → Edit List…** adds and removes the programs for a kind of file or for folders. Drag them into another order; the first is the default. |
 | **AppImages** | They show the icon of their program, and opening one that is marked as executable starts it. On disks that mark every file so, such as FAT and NTFS, Fubako asks first, as it does for other programs. |
 | **Archives** | Compress to zip, 7z or tar, with a password for the first two. Extract here or to a folder, also RAR, ISO and others if a program for them is installed. |
 | **Network** | Windows shares, SFTP, WebDAV and FTP, with the login kept in the keyring if you like. Drives and phones are in the sidebar, with a bar that shows how full they are. |
@@ -130,7 +130,7 @@ These are the usual ones. You can give a command other keys, or several, in the 
 | Ctrl+1, Ctrl+2 | Icons, list |
 | Ctrl++, Ctrl+−, Ctrl+0 | Larger, smaller, as before |
 | Ctrl+H | Hidden files |
-| F2 | Rename |
+| F2 | Rename; with a setting, also a second click on the name of the selected file |
 | Del, Shift+Del | Trash, delete for good |
 | Ctrl+Z, Ctrl+Y | Undo, redo |
 | Ctrl+M | Make a link |

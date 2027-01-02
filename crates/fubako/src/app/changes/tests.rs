@@ -279,6 +279,25 @@ async fn a_click_beside_the_name_takes_it_and_escape_does_not() {
 }
 
 #[tokio::test]
+async fn a_click_on_the_name_of_the_selected_file_renames_it() {
+    let (mut app, _folder) = app(&["a.txt", "b"]);
+    select(&mut app, &["a.txt"]);
+    let file = app.selected_files()[0].clone();
+    let position = app.tab().folder.position(&file).unwrap();
+    let id = app.tab().id;
+    let click = |position| Message::Files(id, crate::app::files::Event::NameClicked(position));
+    let _ = app.update(click(1 - position));
+    assert!(app.renaming.is_none(), "another is selected by now");
+    let _ = app.update(click(position));
+    assert_eq!(app.renaming.as_ref().unwrap().old, "a.txt");
+
+    app.renaming = None;
+    let _ = app.command(Command::Delete);
+    let _ = app.update(click(position));
+    assert!(app.renaming.is_none(), "a question is open");
+}
+
+#[tokio::test]
 async fn deleting_for_good_asks_first() {
     let (mut app, folder) = app(&["a"]);
     select(&mut app, &["a"]);

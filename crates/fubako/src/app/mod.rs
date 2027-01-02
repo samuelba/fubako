@@ -257,6 +257,8 @@ pub enum Message {
     /// The Wayland display of the window, for what iced does not do with it.
     Display(Option<usize>),
     Transfer(transfer::Event),
+    /// Ctrl and the like went down or up.
+    Modifiers(Modifiers),
     DragStarted(Result<(), String>),
     /// Files are dragged over a part of the window that stands for a folder, or over it no longer.
     DraggedOver(Zone, Option<Location>),
@@ -322,6 +324,8 @@ pub enum Message {
     AsRoot(Result<Location, Error>),
     /// Opens files in the program with this id and name.
     OpenIn(String, String, Vec<Location>),
+    /// Shows the programs for a MIME type, to change them.
+    EditPrograms(Arc<str>),
     OpenWindow(Location),
     /// Whether a file that is to be opened is a program.
     CanRun(Box<Entry>, opening::Runs),
@@ -437,6 +441,8 @@ pub struct App {
     /// The way to other windows, once there is one.
     device: Option<Device>,
     drag: Option<Dragging>,
+    /// The keys held down, as far as the window has the keyboard.
+    modifiers: Modifiers,
     /// What this window last copied.
     copied: Option<Copied>,
     /// The files cut, until they are pasted.
@@ -544,6 +550,7 @@ impl App {
             choosing,
             device: None,
             drag: None,
+            modifiers: Modifiers::empty(),
             copied: None,
             cut: HashSet::new(),
             can_paste: false,
@@ -843,6 +850,7 @@ impl App {
                     tracing::warn!(%error, "the files cannot be dragged");
                 }
             }
+            Message::Modifiers(modifiers) => return self.modifiers_changed(modifiers),
             Message::DraggedOver(zone, target) => return self.dragged_over(zone, target),
             Message::HeldOverTab(id) => self.held_over_tab(id),
             Message::Proposed(target, action) => self.proposed(&target, action),

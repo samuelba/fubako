@@ -115,6 +115,8 @@ pub struct Picture {
     pub height: u32,
     pub scale: u32,
     pub pixels: Vec<u8>,
+    /// Shown instead while letting go would copy the files.
+    pub copying: Vec<u8>,
 }
 
 /// The window's data device, shared with the thread that listens to it.
@@ -219,16 +221,45 @@ struct Drag {
     /// A type only this drag is offered as, to know it again over the window.
     mark: String,
     files: Vec<Location>,
-    icon: Option<(WlSurface, WlBuffer)>,
+    icon: Option<DragIcon>,
     action: Option<Action>,
 }
 
+/// The picture beside the pointer.
+struct DragIcon {
+    surface: WlSurface,
+    usual: WlBuffer,
+    copying: WlBuffer,
+}
+
+impl DragIcon {
+    fn show(&self, copying: bool) {
+        let buffer = if copying { &self.copying } else { &self.usual };
+        self.surface.attach(Some(buffer), 0, 0);
+        self.surface.damage(0, 0, i32::MAX, i32::MAX);
+    }
+}
+
 impl Drag {
+    /// Takes over what the compositor says letting go would do. True if the picture changed.
+    fn settle(&mut self, action: Option<Action>) -> bool {
+        let copied = |action| action == Some(Action::Copy);
+        let changed = copied(self.action) != copied(action);
+        self.action = action;
+        let Some(icon) = self.icon.as_ref().filter(|_| changed) else {
+            return false;
+        };
+        icon.show(copied(action));
+        icon.surface.commit();
+        true
+    }
+
     fn end(self) {
         self.source.destroy();
-        if let Some((surface, buffer)) = self.icon {
-            surface.destroy();
-            buffer.destroy();
+        if let Some(icon) = self.icon {
+            icon.surface.destroy();
+            icon.usual.destroy();
+            icon.copying.destroy();
         }
     }
 }
@@ -273,25 +304,34 @@ impl Shared {
     }
 
     /// A surface showing `picture`, for the compositor to draw beside the pointer.
-    fn icon(&self, picture: &Picture) -> Option<(WlSurface, WlBuffer)> {
+    fn icon(&self, picture: &Picture) -> Option<DragIcon> {
         let (compositor, shm) = (self.compositor.as_ref()?, self.shm.as_ref()?);
         let (width, height) = (
             i32::try_from(picture.width).ok()?,
             i32::try_from(picture.height).ok()?,
         );
         let size = i32::try_from(picture.pixels.len()).ok()?;
-        if size == 0 || size != width * height * 4 {
+        let alike = picture.copying.len() == picture.pixels.len();
+        if size == 0 || size != width * height * 4 || !alike {
             return None;
         }
         let memory = rustix::fs::memfd_create("fubako-drag", rustix::fs::MemfdFlags::CLOEXEC)
             .map(std::fs::File::from)
             .ok()?;
-        std::io::Write::write_all(&mut &memory, &picture.pixels).ok()?;
-        let pool = shm.create_pool(memory.as_fd(), size, &self.handle, ());
+        for pixels in [&picture.pixels, &picture.copying] {
+            std::io::Write::write_all(&mut &memory, pixels).ok()?;
+        }
+        let pool = shm.create_pool(memory.as_fd(), size.checked_mul(2)?, &self.handle, ());
         let format = wl_shm::Format::Argb8888;
-        let buffer = pool.create_buffer(0, width, height, width * 4, format, &self.handle, ());
+        let buffer =
+            |start| pool.create_buffer(start, width, height, width * 4, format, &self.handle, ());
+        let (usual, copying) = (buffer(0), buffer(size));
         pool.destroy();
-        Some((compositor.create_surface(&self.handle, ()), buffer))
+        Some(DragIcon {
+            surface: compositor.create_surface(&self.handle, ()),
+            usual,
+            copying,
+        })
     }
 }
 
@@ -371,20 +411,20 @@ impl Device {
         shared.device()?.start_drag(
             Some(&source),
             &surface,
-            icon.as_ref().map(|(surface, _)| surface),
+            icon.as_ref().map(|icon| &icon.surface),
             serial,
         );
-        if let (Some((surface, buffer)), Some(picture)) = (&icon, picture) {
+        if let (Some(icon), Some(picture)) = (&icon, picture) {
+            let surface = &icon.surface;
             let scale = i32::try_from(picture.scale.max(1)).unwrap_or(1);
             if surface.version() >= 3 {
                 surface.set_buffer_scale(scale);
             }
             // Beside the pointer, so it does not cover what is under it.
-            surface.attach(Some(buffer), 0, 0);
+            icon.show(false);
             if surface.version() >= 5 {
                 surface.offset(10, 6);
             }
-            surface.damage(0, 0, i32::MAX, i32::MAX);
             surface.commit();
         }
         shared.pressed = None;
@@ -1000,8 +1040,12 @@ impl Dispatch<WlDataSource, Offered> for State {
             wl_data_source::Event::Action {
                 dnd_action: WEnum::Value(action),
             } => {
-                if let Some(drag) = &mut state.device.lock().drag {
-                    drag.action = Action::settled(action);
+                let mut shared = state.device.lock();
+                let drag = shared.drag.as_mut().filter(|drag| drag.source == *source);
+                let changed = drag.is_some_and(|drag| drag.settle(Action::settled(action)));
+                drop(shared);
+                if changed {
+                    state.flush();
                 }
             }
             wl_data_source::Event::DndFinished => {

@@ -5,6 +5,7 @@ use iced::Task;
 
 use super::dragging::Zone;
 use super::folder::Pick;
+use super::keys::Command;
 use super::{App, Message, files, tab};
 
 impl App {
@@ -23,6 +24,16 @@ impl App {
         if matches!(event, Event::MenuByKey(_)) && busy {
             self.menu = None;
             return Task::none();
+        }
+        if let Event::NameClicked(position) = event {
+            let tab = self.tab();
+            let folder = &tab.folder;
+            let only = folder.selected_count() == 1 && folder.is_selected(position);
+            return if busy || self.drag.is_some() || tab.id != id || !only {
+                Task::none()
+            } else {
+                self.command(Command::Rename)
+            };
         }
         let mut renamed = Task::none();
         if !matches!(event, Event::Resized(_) | Event::Scrolled(_)) {
@@ -84,7 +95,10 @@ impl App {
                 if modifiers.shift() {
                     folder.pick(position, Pick::Range);
                 } else if modifiers.control() {
-                    folder.pick(position, Pick::Toggle);
+                    // A selected one may be dragged with the others, so it is until it is let go.
+                    if !folder.is_selected(position) {
+                        folder.pick(position, Pick::Toggle);
+                    }
                 } else if folder.get(position).is_some() && !folder.is_selected(position) {
                     folder.pick(position, Pick::Only);
                 }
@@ -94,6 +108,11 @@ impl App {
             Event::Clicked(Some(position), modifiers) => {
                 if !modifiers.control() && !modifiers.shift() {
                     folder.pick(position, Pick::Only);
+                }
+            }
+            Event::Unpicked(position) => {
+                if folder.is_selected(position) {
+                    folder.pick(position, Pick::Toggle);
                 }
             }
             Event::Menu(Some(position), _) => {
@@ -106,7 +125,11 @@ impl App {
                 folder.start_band(modifiers.control() || modifiers.shift());
             }
             Event::BandStretched(area) => folder.stretch_band(area),
-            Event::Clicked(None, _) | Event::MenuByKey(_) | Event::BandEnded | Event::Over(_) => {}
+            Event::Clicked(None, _)
+            | Event::NameClicked(_)
+            | Event::MenuByKey(_)
+            | Event::BandEnded
+            | Event::Over(_) => {}
             Event::Dragged(_) => return self.drag_out(),
             Event::Opened(position) => {
                 folder.pick(position, Pick::Only);

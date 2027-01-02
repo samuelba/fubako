@@ -38,6 +38,7 @@ pub enum Edit {
     /// Whether the toolbar has this button.
     Tool(Tool, bool),
     Typing(Typing),
+    ClickRenames(bool),
     CompleteFiles(bool),
     RememberViews(bool),
     Hidden(bool),
@@ -273,6 +274,7 @@ impl App {
                 self.end_typing();
                 self.settings.change(|it| it.typing = typing);
             }
+            Edit::ClickRenames(on) => self.settings.change(|it| it.click_renames = on),
             Edit::CompleteFiles(on) => self.settings.change(|it| it.complete_files = on),
             Edit::RememberViews(on) => self.settings.change(|it| it.remember_views = on),
             Edit::Hidden(on) => {

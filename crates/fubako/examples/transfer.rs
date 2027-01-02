@@ -56,6 +56,7 @@ fn update(demo: &mut Demo, message: Message) -> Task<Message> {
                     height: 48,
                     scale: 1,
                     pixels: [0x2e, 0x57, 0xe4, 0xff].repeat(48 * 48),
+                    copying: [0x5b, 0x9e, 0x2f, 0xff].repeat(48 * 48),
                 };
                 return window::latest().and_then(move |id| {
                     let (device, picture) = (device.clone(), picture.clone());
