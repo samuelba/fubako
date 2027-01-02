@@ -45,6 +45,7 @@ mod sync;
 mod tab;
 mod tabs;
 mod thumbs;
+mod toolbar;
 mod typing;
 mod view;
 
@@ -56,6 +57,7 @@ use std::time::Duration;
 use fubako_core::bookmarks::{self, Bookmark};
 use fubako_core::devices::{self, Device as Drive};
 use fubako_core::icons::Icons;
+use fubako_core::launcher::Look;
 use fubako_core::ops::{Choice, Remedy};
 use fubako_core::places::{self, Place};
 use fubako_core::space::Space;
@@ -218,6 +220,8 @@ pub enum Message {
     OpenTab(Location),
     /// Shows a folder in the other pane.
     OpenAcross(Location),
+    /// The path bar was clicked beside its folders.
+    PathPressed,
     Path(pathbar::Event),
     /// What to look for, as typed so far.
     SearchTyped(String),
@@ -309,6 +313,8 @@ pub enum Message {
     ExtractInto(Vec<Location>, Result<Option<Location>, String>),
     /// The folder chosen to put files of the trash into, each with where it was.
     RestoreInto(Vec<(Location, PathBuf)>, Result<Option<Location>, String>),
+    /// The folder chosen to copy files to, or to move them to if so.
+    SendInto(Vec<Location>, bool, Result<Option<Location>, String>),
     /// What is in the trash that was to be emptied, for the question with this number, asked in
     /// this tab and folder.
     TrashListed(u64, (tab::Id, Location), Result<Vec<Location>, Error>),
@@ -318,7 +324,21 @@ pub enum Message {
     OpenIn(String, String, Vec<Location>),
     OpenWindow(Location),
     /// Whether a file that is to be opened is a program.
-    CanRun(Box<Entry>, bool),
+    CanRun(Box<Entry>, opening::Runs),
+    /// Whether a file can be run as the user told, in a terminal if so.
+    Run(Box<Entry>, opening::Runs, bool),
+    /// What the only file selected is as a program, for the menu that waits for it: the number of
+    /// the one before, where it opens, whether by key, and the files it is for.
+    MenuReady(
+        u64,
+        Point,
+        bool,
+        HashSet<Location>,
+        Option<opening::Runnable>,
+    ),
+    /// What opening a desktop file leads to.
+    Launcher(Box<Entry>, Result<Look, Error>),
+    LauncherIcons(icons::Found),
     /// Something with this name was started, or was not.
     Launched(String, Result<(), String>),
     Thumbs(thumbs::Event),
@@ -400,6 +420,7 @@ pub struct App {
     thumbs: Thumbs,
     sync: sync::Sync,
     icons: Option<icons::Theme>,
+    launchers: icons::Launchers,
     release: release::Release,
     /// Whether folders open in Fubako is being changed.
     changing_desktop: bool,
@@ -511,6 +532,7 @@ impl App {
             thumbs: Thumbs::default(),
             sync: sync::Sync::default(),
             icons: None,
+            launchers: icons::Launchers::default(),
             release: release::Release::new(),
             changing_desktop: false,
             glance: Glance::default(),
@@ -649,6 +671,10 @@ impl App {
                 self.icons = icons.map(icons::Theme::new);
                 Task::none()
             }
+            Message::LauncherIcons(found) => {
+                self.launchers.take_in(found);
+                Task::none()
+            }
             Message::Release(step) => self.update_release(step),
             Message::Measure => self.measure_local(),
             Message::Measured(disk, space) => {
@@ -694,6 +720,7 @@ impl App {
         let task = Task::batch([
             task,
             self.fetch_thumbs(),
+            self.fetch_launchers(),
             self.fetch_sync(),
             self.follow_selection(),
         ]);
@@ -749,6 +776,8 @@ impl App {
             Message::Go(location) => return self.go(location, Way::To),
             Message::OpenTab(location) => return self.open_tab_behind(location),
             Message::OpenAcross(location) => return self.open_across(location),
+            Message::PathPressed if self.is_blocked() => {}
+            Message::PathPressed => return self.extend_path(),
             Message::Path(event) => {
                 if let Some(path) = &mut self.path {
                     return path.update(event).map(Message::Path);
@@ -867,6 +896,8 @@ impl App {
     }
 
     fn reload(&mut self) -> Task<Message> {
+        // Programs may have brought their icons since.
+        self.launchers = icons::Launchers::default();
         let tab = self.tab_mut();
         let id = tab.id;
         tab.reload().map(move |event| Message::Tab(id, event))
@@ -944,7 +975,12 @@ impl App {
             | Command::NewFolder
             | Command::Undo
             | Command::Redo => return self.change(command),
-            Command::OpenWith
+            Command::Run
+            | Command::RunInTerminal
+            | Command::OpenInEditor
+            | Command::OpenWith
+            | Command::CopyTo
+            | Command::MoveTo
             | Command::CopyPath
             | Command::Duplicate
             | Command::Compress
@@ -958,17 +994,21 @@ impl App {
             | Command::Restore
             | Command::RestoreTo
             | Command::EmptyTrash => return self.act(command),
-            Command::Escape => {
-                if self.typed.is_some() {
-                    self.end_typing();
-                } else if self.tab().search().is_some() {
-                    return self.end_search();
-                } else if self.choosing.is_some() {
-                    return self.command(Command::Quit);
-                } else {
-                    self.tab_mut().folder.clear_selection();
-                }
-            }
+            Command::Escape => return self.escape(),
+        }
+        Task::none()
+    }
+
+    /// Ends the typing or the search, closes a dialog, or selects nothing any more.
+    fn escape(&mut self) -> Task<Message> {
+        if self.typed.is_some() {
+            self.end_typing();
+        } else if self.tab().search().is_some() {
+            return self.end_search();
+        } else if self.choosing.is_some() {
+            return self.command(Command::Quit);
+        } else {
+            self.tab_mut().folder.clear_selection();
         }
         Task::none()
     }

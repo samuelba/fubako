@@ -6,6 +6,7 @@
 
 use crate::desktop::transfer::Device;
 use iced::advanced::clipboard;
+use iced::advanced::mouse::{Click, click};
 use iced::advanced::widget::{Operation, Tree, tree};
 use iced::advanced::{Clipboard, Layout, Shell, Widget, layout, overlay, renderer};
 use iced::{Element, Event, Length, Point, Rectangle, Renderer, Size, Theme, Vector, mouse};
@@ -18,8 +19,10 @@ enum Role<'a, Message> {
     Zone(bool, Box<dyn Fn(bool) -> Message + 'a>),
     /// Tells where in the window the right button is pressed.
     Menu(Box<dyn Fn(Point) -> Message + 'a>),
-    /// Lets text fields paste through this device.
+    /// Lets text fields copy and paste through this device.
     Pasting(Option<&'a Device>),
+    /// Takes double clicks from the content, if there is something to tell.
+    DoubleClick(Option<Box<dyn Fn() -> Message + 'a>>),
 }
 
 struct Wrapper<'a, Message> {
@@ -62,8 +65,9 @@ pub fn menus<'a, Message: 'a>(
     })
 }
 
-/// `content` whose text fields read the clipboard through `device`. GNOME tells only the newest
-/// device of a program what is on the clipboard, and that is not the one iced has.
+/// `content` whose text fields use the clipboard through `device`. GNOME tells only the newest
+/// device of a program what is on the clipboard, and that is not the one iced has. What iced copies
+/// is gone once the window closes.
 pub fn pasting<'a, Message: 'a>(
     content: impl Into<Element<'a, Message>>,
     device: Option<&'a Device>,
@@ -71,6 +75,18 @@ pub fn pasting<'a, Message: 'a>(
     Element::new(Wrapper {
         content: content.into(),
         role: Role::Pasting(device),
+    })
+}
+
+/// `content` that a double click does something to as a whole. The content may become another
+/// between the clicks.
+pub fn double_click<'a, Message: 'a>(
+    content: impl Into<Element<'a, Message>>,
+    on_double_click: Option<impl Fn() -> Message + 'a>,
+) -> Element<'a, Message> {
+    Element::new(Wrapper {
+        content: content.into(),
+        role: Role::DoubleClick(on_double_click.map(|told| Box::new(told) as Box<_>)),
     })
 }
 
@@ -87,13 +103,20 @@ impl Clipboard for Pasting<'_> {
     }
 
     fn write(&mut self, kind: clipboard::Kind, contents: String) {
-        self.usual.write(kind, contents);
+        let device = self.device.filter(|_| kind == clipboard::Kind::Standard);
+        let copied = device.is_some_and(|device| device.copy_text(contents.clone()).is_ok());
+        if !copied {
+            self.usual.write(kind, contents);
+        }
     }
 }
 
-/// The pointer is over the zone.
 #[derive(Default)]
-struct Over(bool);
+struct State {
+    /// The pointer is over the zone.
+    over: bool,
+    last_click: Option<Click>,
+}
 
 impl<Message> Wrapper<'_, Message> {
     fn cursor(&self, cursor: mouse::Cursor) -> mouse::Cursor {
@@ -106,11 +129,11 @@ impl<Message> Wrapper<'_, Message> {
 
 impl<Message> Widget<Message, Theme, Renderer> for Wrapper<'_, Message> {
     fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<Over>()
+        tree::Tag::of::<State>()
     }
 
     fn state(&self) -> tree::State {
-        tree::State::new(Over::default())
+        tree::State::new(State::default())
     }
 
     fn children(&self) -> Vec<Tree> {
@@ -158,6 +181,21 @@ impl<Message> Widget<Message, Theme, Renderer> for Wrapper<'_, Message> {
         viewport: &Rectangle,
     ) {
         let cursor = self.cursor(cursor);
+        if let Role::DoubleClick(on_double_click) = &self.role
+            && let Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) = event
+            && let Some(at) = cursor.position_over(layout.bounds())
+        {
+            let state = tree.state.downcast_mut::<State>();
+            let click = Click::new(at, mouse::Button::Left, state.last_click);
+            state.last_click = Some(click);
+            if click.kind() != click::Kind::Single
+                && let Some(message) = on_double_click
+            {
+                shell.publish(message());
+                shell.capture_event();
+                return;
+            }
+        }
         let mut clipboard = Pasting {
             device: match self.role {
                 Role::Pasting(device) => device,
@@ -182,13 +220,13 @@ impl<Message> Widget<Message, Theme, Renderer> for Wrapper<'_, Message> {
             shell.publish(on_menu(at));
         }
         if let Role::Zone(drag, on_over) = &self.role {
-            let was = tree.state.downcast_mut::<Over>();
+            let state = tree.state.downcast_mut::<State>();
             let over = *drag && cursor.is_over(layout.bounds());
             // With the drag gone there is nobody to tell.
-            if was.0 != over && *drag {
+            if state.over != over && *drag {
                 shell.publish(on_over(over));
             }
-            was.0 = over;
+            state.over = over;
         }
     }
 

@@ -1,7 +1,10 @@
+use fubako_core::Location;
 use fubako_ui::{Palette, Scheme};
 
 use super::*;
+use crate::app::folder::tests::entry;
 use crate::app::keys::Command;
+use crate::app::pathbar;
 use crate::app::preview::demo;
 
 fn open() -> App {
@@ -31,6 +34,55 @@ async fn what_is_chosen_counts_at_once() {
     edit(&mut app, Edit::Sync(false));
     edit(&mut app, Edit::Typing(Typing::Jump));
     assert!(!app.settings.sync && app.settings.typing == Typing::Jump);
+}
+
+#[tokio::test]
+async fn the_path_completes_files_once_that_is_chosen() {
+    let mut app = open();
+    let offered = |app: &mut App| {
+        let _ = app.edit_path(Some("/srv/".to_owned()));
+        let folder = Location::local("/srv");
+        let names = ["docs/", "notes.txt"].map(|name| entry(&folder, name));
+        let listed = pathbar::Event::Listed(folder, Ok(names.into()));
+        let _ = app.update(Message::Path(listed));
+        app.path.as_ref().unwrap().completions().len()
+    };
+    assert_eq!(offered(&mut app), 1);
+    edit(&mut app, Edit::CompleteFiles(true));
+    assert_eq!(offered(&mut app), 2);
+}
+
+#[tokio::test]
+async fn buttons_leave_the_toolbar_and_come_back() {
+    let mut app = open();
+    for tool in [Tool::Terminal, Tool::Terminal, Tool::List] {
+        edit(&mut app, Edit::Tool(tool, false));
+    }
+    assert!(
+        app.settings
+            .hidden_tools
+            .iter()
+            .eq(&[Tool::Terminal, Tool::List])
+    );
+    edit(&mut app, Edit::Tool(Tool::Terminal, true));
+    assert!(app.settings.hidden_tools.iter().eq(&[Tool::List]));
+}
+
+#[tokio::test]
+async fn entries_leave_the_context_menu_and_come_back() {
+    use crate::app::menu::contents::OPEN_WITH;
+    let mut app = open();
+    let has = |app: &mut App| {
+        app.tab_mut().folder.select_all();
+        let _ = app.open_menu(iced::Point::ORIGIN, false);
+        let menu = app.menu.take().unwrap();
+        format!("{:?}", menu.items()).contains(OPEN_WITH)
+    };
+    assert!(has(&mut app));
+    edit(&mut app, Edit::MenuPart(MenuPart::OpenWith, false));
+    assert!(!has(&mut app));
+    edit(&mut app, Edit::MenuPart(MenuPart::OpenWith, true));
+    assert!(has(&mut app));
 }
 
 #[tokio::test]

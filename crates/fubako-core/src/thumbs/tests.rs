@@ -1,6 +1,8 @@
 use std::fs;
+use std::io::Cursor;
 use std::os::unix::fs::PermissionsExt as _;
 
+use backhand::{FilesystemWriter, NodeHeader};
 use tempfile::TempDir;
 
 use super::*;
@@ -41,6 +43,13 @@ impl Bench {
         self.thumbnails.get(&entry, size, &gio::Cancellable::new())
     }
 
+    fn appimage_icon(&self, name: &str) -> Option<Picture> {
+        let mut entry = self.entry(name);
+        entry.content_type = appimage::TYPE.into();
+        self.thumbnails
+            .get(&entry, Size::Normal, &gio::Cancellable::new())
+    }
+
     fn cached(&self, folder: &str) -> Vec<PathBuf> {
         let entries = fs::read_dir(self.path("cache").join(folder));
         let entries = entries.into_iter().flatten().flatten();
@@ -64,6 +73,40 @@ impl Bench {
         fs::write(folder.join("test.thumbnailer"), text).unwrap();
         self.thumbnails = Thumbnails::with(self.path("cache"), [folder]);
     }
+}
+
+enum Part<'a> {
+    File(&'a str, &'a [u8]),
+    Link(&'a str, &'a str),
+}
+
+/// A program for a machine with this many bits that does nothing, with these files in it.
+fn appimage(bits: u8, parts: &[Part]) -> Vec<u8> {
+    let header = NodeHeader::default();
+    let mut files = FilesystemWriter::default();
+    for part in parts {
+        let (Part::File(path, _) | Part::Link(path, _)) = part;
+        let folder = Path::new(path).parent().unwrap();
+        files.push_dir_all(folder, header).unwrap();
+        match part {
+            Part::File(path, bytes) => files.push_file(Cursor::new(*bytes), path, header),
+            Part::Link(path, target) => files.push_symlink(target, path, header),
+        }
+        .unwrap();
+    }
+    let mut packed = Cursor::new(Vec::new());
+    files.write(&mut packed).unwrap();
+
+    // The files come after the table of sections, here two of 40 bytes from 64 on.
+    let mut program = vec![0; 64 + 2 * 40];
+    program[..4].copy_from_slice(b"\x7fELF");
+    let (class, table, sections) = if bits == 64 { (2, 40, 58) } else { (1, 32, 46) };
+    program[4] = class;
+    program[table] = 64;
+    program[sections] = 40;
+    program[sections + 2] = 2;
+    program.extend(packed.into_inner());
+    program
 }
 
 /// Containers often do not allow it.
@@ -155,6 +198,66 @@ fn small_pictures_are_not_blown_up() {
     bench.photo("icon.png", 16, 16);
     let made = bench.get("icon.png", Size::Normal).unwrap();
     assert_eq!((made.width, made.height), (16, 16));
+}
+
+#[test]
+fn appimages_show_the_icon_of_their_program() {
+    let bench = Bench::new();
+    bench.photo("icon.png", 300, 300);
+    let photo = fs::read(bench.path("icon.png")).unwrap();
+    let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10">
+        <rect width="20" height="10" fill="#0000ff"/></svg>"##;
+    let red = [200, 30, 20, 255];
+    let cases: [(&str, Vec<Part>, [u8; 4]); 4] = [
+        ("within", vec![Part::File(".DirIcon", &photo)], red),
+        (
+            "linked",
+            vec![
+                Part::Link(".DirIcon", "paint.png"),
+                Part::Link("paint.png", "usr/share/paint.png"),
+                Part::Link("usr/share/paint.png", "../icons/./paint.png"),
+                Part::File("usr/icons/paint.png", &photo),
+            ],
+            red,
+        ),
+        (
+            "drawn",
+            vec![
+                Part::Link(".DirIcon", "paint.svg"),
+                Part::File("paint.svg", svg),
+            ],
+            [0, 0, 255, 255],
+        ),
+        ("old", vec![Part::File(".DirIcon", &photo)], red),
+    ];
+    for (name, parts, color) in cases {
+        let bits = if name == "old" { 32 } else { 64 };
+        fs::write(bench.path(name), appimage(bits, &parts)).unwrap();
+        let made = bench.appimage_icon(name).expect(name);
+        assert_eq!(made.width, 128, "{name}");
+        assert_eq!(made.pixels[..4], color, "{name}");
+    }
+    assert_eq!(bench.cached("normal").len(), 4);
+}
+
+#[test]
+fn appimages_without_an_icon_keep_that_of_their_kind() {
+    let bench = Bench::new();
+    let whole = appimage(64, &[Part::File("AppRun", b"#!/bin/sh")]);
+    let circle = [Part::Link(".DirIcon", "a"), Part::Link("a", ".DirIcon")];
+    let outside = [Part::Link(".DirIcon", "../../../etc/hostname")];
+    for (name, bytes) in [
+        ("none", whole.clone()),
+        ("circle", appimage(64, &circle)),
+        ("outside", appimage(64, &outside)),
+        ("text", appimage(64, &[Part::File(".DirIcon", b"no icon")])),
+        ("cut", whole[..100].to_vec()),
+        ("short", whole[..10].to_vec()),
+    ] {
+        fs::write(bench.path(name), bytes).unwrap();
+        assert_eq!(bench.appimage_icon(name), None, "{name}");
+    }
+    assert_eq!(bench.failures(), 6);
 }
 
 #[test]

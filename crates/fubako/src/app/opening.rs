@@ -1,11 +1,15 @@
 //! Opening files in their programs, and folders in tabs.
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use fubako_core::{Entry, Location, apps};
+use fubako_core::details::Identity;
+use fubako_core::launcher::{self, Look};
+use fubako_core::{Entry, Error, Location, apps, thumbs};
 use iced::{Task, window};
 
 use super::prompt::Prompt;
+use super::prompt::launch::Launch;
 use super::tab::Way;
 use super::{App, Message};
 use crate::chooser::{self, Answer, Ask};
@@ -15,6 +19,24 @@ use crate::work;
 
 /// The most files and folders opened at once.
 pub(super) const MOST_OPENED: usize = 20;
+/// The kind of all text, scripts too.
+const TEXT: &str = "text/plain";
+
+/// Whether opening a file runs it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Runs {
+    Never,
+    Asked,
+    AtOnce,
+}
+
+/// What kind of program a file is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Runnable {
+    Program,
+    /// Text, which can be edited too.
+    Script,
+}
 
 impl App {
     /// The messages of files being opened and programs being started.
@@ -22,10 +44,22 @@ impl App {
         match message {
             Message::OpenIn(id, name, files) => return self.open_in(id, name, files, None),
             Message::OpenWindow(folder) => return self.open_window(&folder),
-            Message::CanRun(entry, true) => {
+            Message::CanRun(entry, Runs::Asked) | Message::Run(entry, Runs::Asked, _) => {
                 self.show_prompt(Prompt::Run(entry));
             }
-            Message::CanRun(entry, false) => return self.open_file(entry.destination().clone()),
+            Message::CanRun(entry, Runs::AtOnce) => {
+                return self.start_program(entry.destination(), false);
+            }
+            Message::CanRun(entry, Runs::Never) => {
+                return self.open_file(entry.destination().clone());
+            }
+            Message::Run(entry, Runs::AtOnce, in_terminal) => {
+                return self.start_program(entry.destination(), in_terminal);
+            }
+            Message::Run(entry, Runs::Never, _) => {
+                return self.toast(format!("“{}” is not a program", entry.name));
+            }
+            Message::Launcher(entry, look) => return self.launcher_found(entry, look),
             Message::Launched(name, Err(error)) => {
                 return self.toast(format!("{name} could not be opened: {error}"));
             }
@@ -44,11 +78,18 @@ impl App {
             return self.toast(format!("No more than {MOST_OPENED} files open at once"));
         }
         if let [only] = selection.as_slice()
+            && let Some(path) = desktop_file(only)
+        {
+            let look = look_at_launcher(Box::new((*only).clone()), path.to_owned());
+            self.end_typing();
+            return look;
+        }
+        if let [only] = selection.as_slice()
             && may_run(only)
         {
             let entry = Box::new((*only).clone());
             self.end_typing();
-            return ask_whether_it_runs(entry);
+            return ask_how_it_runs(entry, false, Message::CanRun);
         }
         let (folders, files): (Vec<_>, Vec<_>) =
             selection.into_iter().partition(|entry| entry.is_folder());
@@ -56,12 +97,13 @@ impl App {
             .into_iter()
             .map(|entry| entry.destination().clone())
             .collect();
-        let files: Vec<Location> = files
-            .into_iter()
-            .map(|entry| entry.destination().clone())
+        let files = files.into_iter();
+        let mut tasks: Vec<Task<Message>> = files
+            .map(|entry| match desktop_file(entry) {
+                Some(path) => self.start_or_show(path.to_owned()),
+                None => self.open_file(entry.destination().clone()),
+            })
             .collect();
-        let mut tasks: Vec<Task<Message>> =
-            files.into_iter().map(|file| self.open_file(file)).collect();
         self.end_typing();
         match folders.as_slice() {
             [only] if !in_tabs => tasks.push(self.go(only.clone(), Way::To)),
@@ -72,6 +114,33 @@ impl App {
             ),
         }
         Task::batch(tasks)
+    }
+
+    /// The only file selected, if it may be a program. Launchers start by being opened, and
+    /// nothing is run where files are only chosen.
+    pub(super) fn program_selected(&self) -> Option<&Entry> {
+        match self.tab().folder.selection().as_slice() {
+            [only] if self.choosing.is_none() && desktop_file(only).is_none() => {
+                may_run(only).then_some(*only)
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn run_selected(&self, in_terminal: bool) -> Task<Message> {
+        let Some(entry) = self.program_selected() else {
+            return Task::none();
+        };
+        ask_how_it_runs(Box::new(entry.clone()), true, move |entry, runs| {
+            Message::Run(entry, runs, in_terminal)
+        })
+    }
+
+    pub(super) fn edit_selected(&self) -> Task<Message> {
+        match self.program_selected() {
+            Some(entry) if is_text(entry) => self.open_file(entry.destination().clone()),
+            _ => Task::none(),
+        }
     }
 
     pub(super) fn open_window(&mut self, folder: &Location) -> Task<Message> {
@@ -86,6 +155,49 @@ impl App {
         let name = format!("“{}”", file.label());
         self.launch(name, move |token| {
             apps::open(&file, token).map_err(|error| error.to_string())
+        })
+    }
+
+    fn launcher_found(&mut self, entry: Box<Entry>, look: Result<Look, Error>) -> Task<Message> {
+        match look {
+            Ok(Look::Trusted) => match desktop_file(&entry) {
+                Some(path) => self.start_launcher(path.to_owned(), None),
+                None => Task::none(),
+            },
+            Ok(Look::Untrusted(launcher, file, identity)) => {
+                self.show_prompt(Prompt::Launch(Box::new(Launch {
+                    entry,
+                    launcher,
+                    file,
+                    identity,
+                })));
+                Task::none()
+            }
+            Ok(Look::Other) => self.open_file(entry.destination().clone()),
+            Err(error) => self.toast(format!("“{}” could not be opened: {error}", entry.name)),
+        }
+    }
+
+    /// Starts the program of a launcher, which is trusted from now on if it is the one of the
+    /// identity given.
+    pub(super) fn start_launcher(&self, file: PathBuf, trust: Option<Identity>) -> Task<Message> {
+        let name = format!("“{}”", Location::local(&file).label());
+        self.launch(name, move |token| {
+            let trusted = trust.map_or(Ok(()), |identity| launcher::trust(&file, identity));
+            let started = trusted.and_then(|()| apps::start(&file, token));
+            started.map_err(|error| error.to_string())
+        })
+    }
+
+    /// Starts the program of a launcher if it is trusted, and opens it as the text it is if not.
+    fn start_or_show(&self, file: PathBuf) -> Task<Message> {
+        let location = Location::local(&file);
+        self.launch(format!("“{}”", location.label()), move |token| {
+            let opened = match launcher::look(&file) {
+                Ok(Look::Trusted) => apps::start(&file, token),
+                _ => apps::open(&location, token),
+            };
+            opened.map_err(|error| error.to_string())
         })
     }
 
@@ -188,6 +300,20 @@ fn ask_token(mut device: Option<desktop::transfer::Device>) -> Task<Option<Pendi
     })
 }
 
+/// The path of a desktop file on this computer, which may be a launcher.
+fn desktop_file(entry: &Entry) -> Option<&Path> {
+    let path = entry.destination().path()?;
+    (!entry.is_folder() && *entry.content_type == *launcher::TYPE).then_some(path)
+}
+
+fn look_at_launcher(entry: Box<Entry>, path: PathBuf) -> Task<Message> {
+    let look = work::run(move || launcher::look(&path));
+    Task::perform(look, move |look| {
+        let look = look.unwrap_or_else(|| Err(Error::Other("it failed".to_owned())));
+        Message::Launcher(entry.clone(), look)
+    })
+}
+
 /// Whether a file may be a program: it is on this computer, is marked as one, and is of a kind
 /// that can be.
 fn may_run(entry: &Entry) -> bool {
@@ -197,17 +323,37 @@ fn may_run(entry: &Entry) -> bool {
         && gio::content_type_can_be_executable(&entry.content_type)
 }
 
-/// Text is a program only if it says what runs it. On some disks all files are marked as programs.
-fn ask_whether_it_runs(entry: Box<Entry>) -> Task<Message> {
+pub(super) fn is_text(entry: &Entry) -> bool {
+    gio::content_type_is_a(&entry.content_type, TEXT)
+}
+
+/// Tells how a file runs that is opened, or that the user has `told` to run.
+fn ask_how_it_runs(
+    entry: Box<Entry>,
+    told: bool,
+    tell: impl Fn(Box<Entry>, Runs) -> Message + Send + 'static,
+) -> Task<Message> {
     let file = entry.destination().path().map(ToOwned::to_owned);
-    let is_text = gio::content_type_is_a(&entry.content_type, "text/plain");
-    let runs = work::run(move || !is_text || file.is_some_and(|path| starts_a_script(&path)));
+    let kind = Arc::clone(&entry.content_type);
+    let runs = work::run(move || file.map_or(Runs::Never, |path| how_it_runs(&path, &kind, told)));
     Task::perform(runs, move |runs| {
-        Message::CanRun(entry.clone(), runs.unwrap_or(false))
+        tell(entry.clone(), runs.unwrap_or(Runs::Never))
     })
 }
 
-fn starts_a_script(path: &std::path::Path) -> bool {
+/// Text is a program only if it says what runs it. An `AppImage` is nothing but a program, and is
+/// not marked as one until the user does so. On some disks all files are marked as programs.
+fn how_it_runs(path: &Path, content_type: &str, told: bool) -> Runs {
+    if gio::content_type_is_a(content_type, TEXT) && !starts_a_script(path) {
+        Runs::Never
+    } else if (told || content_type == thumbs::APPIMAGE) && launcher::is_trusted(path) {
+        Runs::AtOnce
+    } else {
+        Runs::Asked
+    }
+}
+
+pub(super) fn starts_a_script(path: &Path) -> bool {
     use std::io::Read as _;
     let mut start = [0; 2];
     let read = std::fs::File::open(path).and_then(|mut file| file.read_exact(&mut start));
@@ -216,7 +362,38 @@ fn starts_a_script(path: &std::path::Path) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::fs::Permissions;
+    use std::os::unix::fs::PermissionsExt as _;
+
     use super::*;
+
+    #[test]
+    fn only_trusted_appimages_run_without_asking() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("file");
+        std::fs::write(&file, "#!/bin/sh\n").unwrap();
+        for (mode, kind, runs) in [
+            (0o755, thumbs::APPIMAGE, Runs::AtOnce),
+            (0o644, thumbs::APPIMAGE, Runs::Asked),
+            (0o755, "application/x-executable", Runs::Asked),
+            (0o755, "application/x-shellscript", Runs::Asked),
+            (0o755, "text/plain", Runs::Asked),
+        ] {
+            std::fs::set_permissions(&file, Permissions::from_mode(mode)).unwrap();
+            assert_eq!(how_it_runs(&file, kind, false), runs, "{mode:o} {kind}");
+            // Who chooses Run in the menu has answered already.
+            let told = if mode == 0o755 {
+                Runs::AtOnce
+            } else {
+                Runs::Asked
+            };
+            assert_eq!(how_it_runs(&file, kind, true), told, "{mode:o} {kind}");
+        }
+        std::fs::write(&file, "notes").unwrap();
+        for told in [false, true] {
+            assert_eq!(how_it_runs(&file, "text/plain", told), Runs::Never);
+        }
+    }
 
     #[test]
     fn a_script_says_what_runs_it() {

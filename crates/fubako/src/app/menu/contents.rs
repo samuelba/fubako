@@ -14,11 +14,12 @@ use fubako_ui::icon::Icon;
 
 use super::super::columns::Column;
 use super::super::keys::Command;
+use super::super::opening::Runnable;
 use super::super::programs::Program;
 use super::super::sync::{Event as Sync, Synced};
 use super::super::{Message, sidebar};
 use super::{Does, Entry, Item};
-use crate::storage::settings::{Action, For};
+use crate::storage::settings::{Action, For, MenuPart};
 use crate::storage::views::{Columns, Mode, View};
 
 pub const OPEN_WITH: &str = "Open With";
@@ -55,6 +56,8 @@ pub struct Facts<'a> {
     pub results: bool,
     /// Whether files can go to the other pane, if there is one.
     pub across: Option<bool>,
+    /// What the only file selected is, if it can be run.
+    pub runs: Option<Runnable>,
     /// Where the only file selected, or else the folder, is synced.
     pub synced: Option<Synced<'a>>,
     /// The program that syncs has a page to open.
@@ -82,6 +85,7 @@ fn entry(icon: Icon, label: &str, does: Does) -> Entry {
         program: None,
         label: label.to_owned(),
         command: None,
+        part: None,
         keys: String::new(),
         does,
     }
@@ -94,11 +98,23 @@ fn sends(icon: Icon, label: &str, message: Message) -> Entry {
 fn command(icon: Icon, label: &str, command: Command) -> Entry {
     Entry {
         command: Some(command),
+        part: MenuPart::of(command),
         ..sends(icon, label, Message::Command(command))
     }
 }
 
 impl Entry {
+    fn part(self, part: MenuPart) -> Self {
+        let part = Some(part);
+        Self { part, ..self }
+    }
+
+    /// Cannot be left out if it is there to `undo` something.
+    fn kept_if(self, undo: bool) -> Self {
+        let part = self.part.filter(|_| !undo);
+        Self { part, ..self }
+    }
+
     fn bare(self) -> Self {
         Self { icon: None, ..self }
     }
@@ -125,7 +141,8 @@ fn bookmark(facts: &Facts<'_>, location: &Location) -> Option<Entry> {
     } else {
         (Icon::BookmarkAdd, "Add Bookmark")
     };
-    Some(sends(icon, label, Message::Bookmark(location.clone())))
+    let bookmark = sends(icon, label, Message::Bookmark(location.clone()));
+    Some(bookmark.part(MenuPart::Bookmark).kept_if(facts.bookmarked))
 }
 
 fn as_root(facts: &Facts<'_>) -> Option<Entry> {
@@ -133,7 +150,7 @@ fn as_root(facts: &Facts<'_>) -> Option<Entry> {
         Root::Possible => Some(command(Icon::Shield, "Open as Root", Command::AsRoot)),
         Root::Missing => {
             let label = "Open as Root (needs gvfs-admin)";
-            Some(entry(Icon::Shield, label, Does::Nothing))
+            Some(entry(Icon::Shield, label, Does::Nothing).part(MenuPart::Root))
         }
         Root::Never => None,
     }
@@ -190,9 +207,10 @@ pub fn for_files(files: &[&File], facts: &Facts<'_>) -> Vec<Item> {
     let archives = files.iter().all(|file| is_archive(file));
     let has = |present: bool, entry: Entry| present.then_some(entry);
     let into = folder.map(|folder| folder.destination().clone());
+    let [open, ways @ ..] = opening(files, listed || facts.results);
 
     Groups::default()
-        .with(opening(files, listed || facts.results))
+        .with([open].into_iter().chain(running(facts.runs)).chain(ways))
         .with([
             folder.map(|folder| terminal(folder.destination())),
             folder.and_then(|_| as_root(facts)),
@@ -215,6 +233,8 @@ pub fn for_files(files: &[&File], facts: &Facts<'_>) -> Vec<Item> {
                 let command = command(Icon::Right, "Move to Other Pane", Command::MoveAcross);
                 command.when(can)
             }),
+            Some(command(Icon::Copy, "Copy to…", Command::CopyTo)),
+            has(!listed, command(Icon::Right, "Move to…", Command::MoveTo)),
         ])
         .with([
             has(!listed, command(Icon::Edit, "Rename…", Command::Rename)),
@@ -258,12 +278,13 @@ pub fn for_files(files: &[&File], facts: &Facts<'_>) -> Vec<Item> {
 }
 
 fn pin(files: &[&File]) -> Entry {
-    let (icon, label) = if files.iter().all(|file| file.pinned) {
+    let pinned = files.iter().all(|file| file.pinned);
+    let (icon, label) = if pinned {
         (Icon::Unpin, "Unpin")
     } else {
         (Icon::Pin, "Pin to Top")
     };
-    command(icon, label, Command::Pin)
+    command(icon, label, Command::Pin).kept_if(pinned)
 }
 
 fn favorite(facts: &Facts<'_>) -> Entry {
@@ -272,7 +293,7 @@ fn favorite(facts: &Facts<'_>) -> Entry {
     } else {
         (Icon::Star, "Add to Favorites")
     };
-    command(icon, label, Command::Favorite)
+    command(icon, label, Command::Favorite).kept_if(facts.favorite)
 }
 
 /// The ways to open `files`, which may be `listed` from other folders.
@@ -288,17 +309,28 @@ fn opening(files: &[&File], listed: bool) -> [Option<Entry>; 6] {
         all_folders.then_some(command(Icon::Plus, "Open in New Tab", Command::OpenInTab)),
         folder.map(|folder| {
             let message = Message::OpenAcross(folder.destination().clone());
-            sends(Icon::DualPane, "Open in Other Pane", message)
+            sends(Icon::DualPane, "Open in Other Pane", message).part(MenuPart::OtherPane)
         }),
         folder.map(|folder| {
             let message = Message::OpenWindow(folder.destination().clone());
-            sends(Icon::External, "Open in New Window", message)
+            sends(Icon::External, "Open in New Window", message).part(MenuPart::NewWindow)
         }),
-        Some(entry(Icon::Package, OPEN_WITH, Does::Open(looking()))),
+        Some(entry(Icon::Package, OPEN_WITH, Does::Open(looking())).part(MenuPart::OpenWith)),
         only.filter(|_| listed).map(|file| {
             let message = Message::Reveal(file.destination().clone());
             sends(Icon::Folder, "Show in Its Folder", message)
         }),
+    ]
+}
+
+/// What can be done with a program beside opening it.
+fn running(runs: Option<Runnable>) -> [Option<Entry>; 3] {
+    let in_terminal = "Run in Terminal";
+    [
+        runs.map(|_| command(Icon::Play, "Run", Command::Run)),
+        runs.map(|_| command(Icon::Terminal, in_terminal, Command::RunInTerminal)),
+        (runs == Some(Runnable::Script))
+            .then(|| command(Icon::Documents, "Open in Editor", Command::OpenInEditor)),
     ]
 }
 
@@ -329,7 +361,7 @@ pub fn can_pin(folder: &Location) -> bool {
 }
 
 /// A folder that holds the files it shows.
-fn is_real(folder: &Location) -> bool {
+pub fn is_real(folder: &Location) -> bool {
     !folder.is_trash() && !folder.is_listing()
 }
 
@@ -373,8 +405,10 @@ pub fn for_folder(facts: &Facts<'_>, is_empty: bool) -> Vec<Item> {
             as_root(facts).filter(|_| real),
         ])
         .with([
-            Some(entry(Icon::Grid, "View", Does::Open(views(facts)))),
-            Some(entry(Icon::Sort, "Sort by", Does::Open(orders(facts.view)))),
+            Some(entry(Icon::Grid, "View", Does::Open(views(facts))).part(MenuPart::View)),
+            Some(
+                entry(Icon::Sort, "Sort by", Does::Open(orders(facts.view))).part(MenuPart::SortBy),
+            ),
         ])
         .with(actions(facts, |action| {
             real && action.shown_for == For::Background
@@ -443,7 +477,7 @@ fn syncing(Synced { folder, spot }: Synced<'_>, has_page: bool) -> Entry {
         .with([Some(
             sends(Icon::Globe, "Open Syncthing", Message::Sync(Sync::Page)).when(has_page),
         )]);
-    entry(Icon::Sync, "Syncthing", Does::Open(items.0))
+    entry(Icon::Sync, "Syncthing", Does::Open(items.0)).part(MenuPart::Syncthing)
 }
 
 fn views(facts: &Facts<'_>) -> Vec<Item> {
@@ -566,19 +600,24 @@ pub fn new_files(templates: &[Template]) -> Vec<Item> {
 
 /// The ways to open a folder that is not among the files.
 fn ways_to(folder: &Location) -> [Entry; 4] {
+    let elsewhere = |part: MenuPart, message: fn(Location) -> Message| {
+        sends(part.icon(), part.name(), message(folder.clone())).part(part)
+    };
     [
-        (Icon::FolderOpen, "Open", Message::Go as fn(_) -> _),
-        (Icon::Plus, "Open in New Tab", Message::OpenTab),
-        (Icon::DualPane, "Open in Other Pane", Message::OpenAcross),
-        (Icon::External, "Open in New Window", Message::OpenWindow),
+        sends(Icon::FolderOpen, "Open", Message::Go(folder.clone())),
+        elsewhere(MenuPart::NewTab, Message::OpenTab),
+        elsewhere(MenuPart::OtherPane, Message::OpenAcross),
+        elsewhere(MenuPart::NewWindow, Message::OpenWindow),
     ]
-    .map(|(icon, label, message)| sends(icon, label, message(folder.clone())))
 }
 
 /// The menu of a folder in the path bar.
 pub fn for_step(folder: &Location, facts: &Facts<'_>) -> Vec<Item> {
     let real = is_real(folder);
-    let at = |icon, label, command| sends(icon, label, Message::At(folder.clone(), command));
+    let at = |icon, label, command| Entry {
+        part: MenuPart::of(command),
+        ..sends(icon, label, Message::At(folder.clone(), command))
+    };
     let [open, elsewhere @ ..] = ways_to(folder);
     let open = open.when(folder != facts.here);
     let paste = sends(

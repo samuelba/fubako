@@ -77,27 +77,34 @@ no answer. When there is one, a notice offers
 
 | | |
 |---|---|
-| **Path** | Breadcrumbs that turn into a text field with Ctrl+L, a click beside them, or by typing `/` or `~`. It completes names, knows `~`, `$HOME` and addresses such as `smb://nas/photos`, and Tab accepts. The path of a file opens its folder and selects it. Each folder of the breadcrumbs has a context menu, to open it in a tab, the other pane or a terminal, for example. |
+| **Path** | Breadcrumbs that turn into a text field with Ctrl+L, a click beside them, or by typing `/` or `~`. A click goes on from the folder shown, while Ctrl+L and a double click select the whole path. It completes the names of folders, and with a setting those of files too, knows `~`, `$HOME` and addresses such as `smb://nas/photos`, and Tab accepts. The path of a file opens its folder and selects it. Each folder of the breadcrumbs has a context menu, to open it in a tab, the other pane or a terminal, for example. |
 | **Typing** | Shows only the files whose names match, in this folder only. A few letters are enough: `anrp` finds `annual report.pdf`. Enter opens, Esc ends it. A setting jumps from match to match among all files instead. |
 | **Search** | Ctrl+F looks through the folder and everything below it, and shows what it finds as it goes. **Search Everywhere** in the menu, or Ctrl+Shift+F, looks through your home folder and then the rest of this computer. |
+| **Toolbar** | Buttons for the sidebar, a new tab, a terminal in the folder, the search, the views, a second pane and the preview. Hide those you do not need in the settings under **Toolbar**. In a narrow window, some make room for the path. |
 | **Menu** | The button at the end of the toolbar, or F10: make a folder or file, paste, undo, reload, search everywhere, and the settings. |
 | **Views** | Icons or a list, tabs, and two panes with F3 or **Open in Other Pane**. Drag tabs to put them in another order. Right-click the header of a list to choose its columns, such as the owner, the permissions or when a file was made. Each folder keeps the look you gave it. |
-| **Files** | Copying, moving and deleting run in the background, with progress, and ask what to do when a name is taken. Drop files on a folder, a tab, the sidebar or a part of the path. Copying, moving, renaming and the trash can be undone. In the trash, a banner restores the selected files or empties it, and **Restore To…** in the context menu puts files into another folder. Select several files and press F2 to rename them all, with a preview of the new names. |
+| **Files** | Copying, moving and deleting run in the background, with progress, and ask what to do when a name is taken. Drop files on a folder, a tab, the sidebar or a part of the path, or choose a folder with **Copy to…** and **Move to…** in the context menu. Copying, moving, renaming and the trash can be undone. In the trash, a banner restores the selected files or empties it, and **Restore To…** in the context menu puts files into another folder. Select several files and press F2 to rename them all, with a preview of the new names. |
 | **Pins** | **Pin to Top** in the context menu puts files and folders before the others in their folder, with a badge. They are shared with Nemo, and stay with a file that is renamed or moved. |
 | **Favorites** | **Add to Favorites** marks files and folders with a star, and **Favorites** in the sidebar lists all of them, wherever they are. A search in there looks through them. They are shared with Nemo where that is installed, and follow files that Fubako renames or moves. |
+| **Launchers** | Desktop files show the name and icon of their program and start it, once you trust them. The first time, Fubako asks. Those installed for all users are trusted already. |
 | **Properties** | Alt+Enter shows size, dates and permissions, calculates the SHA-256 checksum, and sets the program that opens files of this kind. |
 | **Preview** | Space shows the selected file: pictures, text with colors, Markdown, music tags, what is in an archive, how large a folder is, and the thumbnails of videos, PDFs and documents. |
+| **Programs** | **Run** and **Run in Terminal** in the context menu start files that are marked as executable, and **Open in Editor** shows a script. |
+| **AppImages** | They show the icon of their program, and opening one that is marked as executable starts it. On disks that mark every file so, such as FAT and NTFS, Fubako asks first, as it does for other programs. |
 | **Archives** | Compress to zip, 7z or tar, with a password for the first two. Extract here or to a folder, also RAR, ISO and others if a program for them is installed. |
 | **Network** | Windows shares, SFTP, WebDAV and FTP, with the login kept in the keyring if you like. Drives and phones are in the sidebar, with a bar that shows how full they are. |
 | **Syncthing** | A badge on each file and folder: up to date, syncing, waiting, failed, paused, ignored or only here. The context menu rescans or pauses a folder. It finds the Syncthing of your user by itself. |
 | **Permissions** | A lock marks what you can read but not change among files that are yours to change, and a cross what you cannot even read. |
-| **Terminal** | F4 opens yours in the folder: Dropshade, COSMIC Terminal, Ptyxis, GNOME Terminal, Konsole, Ghostty, Kitty, Alacritty, WezTerm or a command of your own. |
+| **Terminal** | F4 or the button in the toolbar opens yours in the folder: Dropshade, COSMIC Terminal, Ptyxis, GNOME Terminal, Konsole, Ghostty, Kitty, Alacritty, WezTerm or a command of your own. |
 | **Root** | **Open as Root** opens the folder in a tab with a warning, after asking for the password. The window itself never runs as root. |
+| **Context menu** | Hide the entries you do not need, such as **Open as Root** or **Make Link**, in the settings under **Context Menu**. Their keys still work. |
 | **Your own entries** | Add programs to the context menu, for certain kinds of files if you wish. They start without a shell, and commands that hand a file name to one, such as `sh -c {file}`, are refused. |
 
 Bookmarks are shared with Nemo, Nautilus and the file dialogs of GTK. Those for folders that are
 under Places anyway, as Nemo makes them, are left in that file but not listed again. Drag
 bookmarks to put them in another order. Copy, cut and drag files to and from other programs.
+What you copied stays on the clipboard after the window closes. On GNOME that goes for text only,
+such as paths, not for files.
 
 ![Two panes in the light scheme: icons on the left, a list on the right with the context menu of a document](docs/screenshots/panes.webp)
 

@@ -36,6 +36,13 @@ pub fn can_draw(content_type: &str) -> bool {
     content_type == SVG || format(content_type).is_some()
 }
 
+pub fn open(path: &Path) -> Result<File, String> {
+    if !path.metadata().is_ok_and(|status| status.is_file()) {
+        return Err("it is no regular file".to_owned());
+    }
+    File::open(path).map_err(|error| error.to_string())
+}
+
 /// The picture in the file at `path`, no larger than `side`.
 pub fn draw(
     path: &Path,
@@ -43,10 +50,7 @@ pub fn draw(
     side: u32,
     cancellable: &gio::Cancellable,
 ) -> Result<Picture, String> {
-    if !path.metadata().is_ok_and(|status| status.is_file()) {
-        return Err("it is no regular file".to_owned());
-    }
-    let file = File::open(path).map_err(|error| error.to_string())?;
+    let file = open(path)?;
     if content_type == SVG {
         return apart::drawing(file, side, cancellable);
     }

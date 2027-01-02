@@ -3,6 +3,7 @@
 
 use std::fs::File;
 use std::io::Read as _;
+use std::os::fd::AsFd as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -10,7 +11,7 @@ use std::time::{Duration, Instant};
 use gio::prelude::*;
 use rustix::process::{DumpableBehavior, Resource, Rlimit, set_dumpable_behavior, setrlimit};
 
-use super::{Picture, draw};
+use super::{Picture, appimage, draw};
 
 /// The program's first argument when it is to draw what comes in, as [`draw_here`] does. The size
 /// and the file for the picture follow.
@@ -22,7 +23,7 @@ const PAUSE: Duration = Duration::from_millis(5);
 /// The most memory it takes to draw something.
 const MOST_MEMORY: u64 = 1 << 30;
 
-/// Has another process of this program draw what is in `file`.
+/// Has another process of this program draw what is in `file`, an SVG or an `AppImage`.
 pub fn drawing(file: File, side: u32, cancellable: &gio::Cancellable) -> Result<Picture, String> {
     let output = tempfile::NamedTempFile::new().map_err(|error| error.to_string())?;
     let mut command = this_program(side, output.path());
@@ -56,16 +57,26 @@ fn this_program(side: u32, output: &Path) -> Command {
     command
 }
 
-/// Draws the SVG that comes in, no larger than `side`, into the file `output`. Only for a process
+/// Draws the SVG or the icon of the `AppImage` that comes in, no larger than `side`, into the file `output`. Only for a process
 /// that does nothing else, as it is given little memory and time.
 pub fn draw_here(side: u32, output: &Path) -> Result<(), String> {
     limit().map_err(|error| error.to_string())?;
-    let picture = draw::drawing(std::io::stdin().lock(), side)?;
+    let picture = draw_input(side)?;
     let mut bytes = Vec::with_capacity(picture.pixels.len() + 8);
     bytes.extend(picture.width.to_le_bytes());
     bytes.extend(picture.height.to_le_bytes());
     bytes.extend(picture.pixels);
     std::fs::write(output, bytes).map_err(|error| error.to_string())
+}
+
+fn draw_input(side: u32) -> Result<Picture, String> {
+    let input = std::io::stdin().as_fd().try_clone_to_owned();
+    let mut input = File::from(input.map_err(|error| error.to_string())?);
+    if appimage::is_program(&mut input).map_err(|error| error.to_string())? {
+        appimage::icon(input, side)
+    } else {
+        draw::drawing(input, side)
+    }
 }
 
 fn limit() -> rustix::io::Result<()> {

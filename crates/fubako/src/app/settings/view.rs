@@ -6,24 +6,27 @@ use std::sync::LazyLock;
 use fubako_ui::icon::Icon;
 use fubako_ui::{Palette, space, widget};
 use iced::widget::{
-    Column, Row, Space, button, column, container, row, svg, text, text_input, toggler,
+    Column, Row, Space, button, column, container, row, scrollable, svg, text, text_input, toggler,
 };
-use iced::{Alignment, Color, Element, Length};
+use iced::{Alignment, Color, Element, Length, Padding};
 
 use super::{Draft, Edit, Panel, Section, Standing, command_field, name_field, objection};
 use crate::app::keys::Command;
 use crate::app::release::Step;
 use crate::app::{App, Message, style};
 use crate::desktop::terminal::Terminal;
-use crate::storage::settings::{Appearance, For, Typing};
+use crate::storage::settings::{Appearance, For, MenuPart, Tool, Typing};
 
 const NAVIGATION: f32 = 150.0;
 /// So that the dialog keeps its size from one section to the next.
 const HEIGHT: f32 = 380.0;
+/// What is left of it under the heading, for a list that scrolls.
+const LIST: f32 = 340.0;
 
 impl Section {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::Appearance,
+        Self::Toolbar,
         Self::Files,
         Self::Shortcuts,
         Self::Terminal,
@@ -35,6 +38,7 @@ impl Section {
     const fn name(self) -> &'static str {
         match self {
             Self::Appearance => "Appearance",
+            Self::Toolbar => "Toolbar",
             Self::Files => "Files",
             Self::Shortcuts => "Shortcuts",
             Self::Terminal => "Terminal",
@@ -47,6 +51,7 @@ impl Section {
     const fn icon(self) -> Icon {
         match self {
             Self::Appearance => Icon::Light,
+            Self::Toolbar => Icon::Toolbar,
             Self::Files => Icon::Folder,
             Self::Shortcuts => Icon::Keyboard,
             Self::Terminal => Icon::Terminal,
@@ -89,7 +94,7 @@ impl<F: Fn(Edit) -> Message + Copy + 'static> Look<F> {
         title: &'a str,
         words: &'a str,
         on: bool,
-        edit: Option<fn(bool) -> Edit>,
+        edit: Option<impl Fn(bool) -> Edit + 'a>,
     ) -> Element<'a, Message> {
         let send = self.send;
         let switch = toggler(on)
@@ -100,6 +105,23 @@ impl<F: Fn(Edit) -> Message + Copy + 'static> Look<F> {
             .spacing(space::L)
             .align_y(Alignment::Center)
             .into()
+    }
+
+    /// A button or an entry that is shown or not.
+    fn part<'a>(
+        self,
+        icon: Icon,
+        name: &'a str,
+        shown: bool,
+        edit: impl Fn(bool) -> Edit + 'a,
+    ) -> Element<'a, Message> {
+        row![
+            style::icon(icon, 16.0, self.palette.muted),
+            self.switch(name, "", shown, Some(edit)),
+        ]
+        .spacing(space::M)
+        .align_y(Alignment::Center)
+        .into()
     }
 
     /// One of a few.
@@ -203,6 +225,7 @@ impl App {
             .spacing(space::XS);
         let content = match panel.section {
             Section::Appearance => self.appearance_settings(look),
+            Section::Toolbar => self.toolbar_settings(look),
             Section::Files => self.file_settings(look),
             Section::Shortcuts => self.shortcut_settings(panel, look),
             Section::Terminal => self.terminal_settings(panel, look),
@@ -265,6 +288,28 @@ impl App {
         .into()
     }
 
+    fn toolbar_settings<'a, F>(&self, look: Look<F>) -> Element<'a, Message>
+    where
+        F: Fn(Edit) -> Message + Copy + 'static,
+    {
+        let tools = Tool::ALL.map(|tool| {
+            let shown = !self.settings.hidden_tools.contains(&tool);
+            look.part(tool.icon(), tool.name(), shown, move |on| {
+                Edit::Tool(tool, on)
+            })
+        });
+        column![
+            look.words(
+                "Buttons to show",
+                "Their keys work also without them. In a narrow window, those for the terminal, \
+                 a new tab and a second pane make room for the path."
+            ),
+            Column::with_children(tools).spacing(space::M),
+        ]
+        .spacing(space::L)
+        .into()
+    }
+
     fn file_settings<'a, F>(&self, look: Look<F>) -> Element<'a, Message>
     where
         F: Fn(Edit) -> Message + Copy + 'static,
@@ -285,6 +330,12 @@ impl App {
                 &typing,
                 settings.typing,
                 Edit::Typing
+            ),
+            look.switch(
+                "Complete names of files in the path",
+                "Otherwise only those of folders.",
+                settings.complete_files,
+                Some(Edit::CompleteFiles)
             ),
             look.switch(
                 "Remember how each folder looks",
@@ -414,7 +465,7 @@ impl App {
             list = list.push(row![change, remove].align_y(Alignment::Center));
         }
         let new = send(Edit::Action(None));
-        column![
+        let own = column![
             look.words(
                 "Your own entries",
                 "Each starts a program with the files that are selected."
@@ -422,8 +473,31 @@ impl App {
             list,
             widget::secondary_button("Add an Entry", palette, new),
         ]
-        .spacing(space::M)
-        .into()
+        .spacing(space::M);
+        let parts = MenuPart::ALL.map(|part| {
+            let shown = !self.settings.hidden_entries.contains(&part);
+            look.part(part.icon(), part.name(), shown, move |on| {
+                Edit::MenuPart(part, on)
+            })
+        });
+        let parts = column![
+            look.words(
+                "Entries to show",
+                "Where they make sense. Their keys work also without them."
+            ),
+            Column::with_children(parts).spacing(space::M),
+        ]
+        .spacing(space::L);
+        // The scrollbar is beside the switches, not over them.
+        let all = column![own, parts]
+            .spacing(space::XL)
+            .padding(Padding::default().right(space::M));
+        scrollable(all)
+            .width(Length::Fill)
+            .height(LIST)
+            .direction(style::down())
+            .style(style::steady_scroller(palette))
+            .into()
     }
 
     fn about<F>(&self, look: Look<F>) -> Element<'_, Message>

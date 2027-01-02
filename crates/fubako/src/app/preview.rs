@@ -3,11 +3,13 @@
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use fubako_core::apps::Icon;
 use fubako_core::bookmarks::Bookmark;
 use fubako_core::content::audio::Audio;
 use fubako_core::content::color::color;
 use fubako_core::details::Amount;
 use fubako_core::entry::Link;
+use fubako_core::launcher::{self, Launcher, Look};
 use fubako_core::ops::{Conflict, Request, Trouble};
 use fubako_core::search::Outcome;
 use fubako_core::sieve::Rule;
@@ -24,11 +26,12 @@ use super::folder::tests::entry;
 use super::glance::{self, Content};
 use super::jobs::{self, Job, Purpose, Question};
 use super::keys::Command;
+use super::opening::Runnable;
 use super::programs::{Choice, Program};
 use super::prompt::{self, Prompt};
 use super::tab::{self, Found};
 use super::thumbs::Thumb;
-use super::{App, Message, menu, pathbar, sidebar};
+use super::{App, Message, icons, menu, pathbar, sidebar};
 use crate::chooser::{Ask, Extra, Filter, What};
 use crate::storage::views::{Columns, Mode};
 
@@ -209,6 +212,55 @@ async fn pictures_take_the_place_of_icons() {
     render(&app, "pictures-list");
 }
 
+#[tokio::test]
+async fn launchers_show_their_program_and_ask_for_trust() {
+    for (palette, scheme) in [(Palette::DARK, "dark"), (Palette::LIGHT, "light")] {
+        let mut app = demo(palette);
+        let folder = Location::local("/srv/applications");
+        let file = |name: &str| typed(&folder, name, launcher::TYPE, 300);
+        let mut files = vec![file("org.Waiting.desktop"), file("org.Plain.desktop")];
+        for (name, icon) in [
+            ("Wide Painter", photo(128, 72)),
+            ("Calculator", photo(64, 64)),
+        ] {
+            let named = Icon::Named(vec![name.to_owned()]);
+            let picture = icons::Picture::Pixels(Thumb::new(icon, 0));
+            app.launchers.put(named.clone(), picture);
+            files.push(Entry {
+                folded: fubako_core::fold::fold(name),
+                launcher: Some(Box::new(Launcher {
+                    name: name.to_owned(),
+                    icon: Some(named),
+                })),
+                ..file(&format!("appimagekit_{name}.desktop"))
+            });
+        }
+        let waiting = Box::new(files[0].clone());
+        app.tab_mut().fill(files);
+        let names: Vec<&str> = (0..4)
+            .map(|at| app.tab().folder.entry(at).title())
+            .collect();
+        let sorted = [
+            "Calculator",
+            "org.Plain.desktop",
+            "org.Waiting.desktop",
+            "Wide Painter",
+        ];
+        assert_eq!(names, sorted);
+        render(&app, &format!("launchers-grid-{scheme}"));
+        let _ = app.command(Command::Show(Mode::List));
+        render(&app, &format!("launchers-list-{scheme}"));
+        let waits = Launcher {
+            name: "Waiting".to_owned(),
+            icon: None,
+        };
+        let path = "/srv/applications/org.Waiting.desktop".into();
+        let look = Look::Untrusted(waits, path, None);
+        let _ = app.update(Message::Launcher(waiting, Ok(look)));
+        render(&app, &format!("prompt-launch-{scheme}"));
+    }
+}
+
 fn press(app: &mut App, letter: &str, modifiers: iced::keyboard::Modifiers) {
     use iced::keyboard::{Key, key};
     let physical = key::Physical::Unidentified(key::NativeCode::Unidentified);
@@ -352,6 +404,7 @@ async fn tabs_and_typing_draw() {
 #[tokio::test]
 async fn the_path_bar_draws_completions_and_errors() {
     let mut app = demo(Palette::DARK);
+    app.settings.complete_files = true;
     let _ = app.edit_path(Some("/srv/documents/".to_owned()));
     let folder = Location::local("/srv/documents");
     let listed = pathbar::Event::Listed(folder.clone(), Ok(files(&folder)));
@@ -791,6 +844,11 @@ async fn menus_draw_in_both_schemes() {
         open_menu(&mut app, Some(9), Point::new(1100.0, 700.0));
         let _ = app.update(Message::Menu(menu::Event::Over(menu::Level::Menu, 1)));
         render(&app, &format!("menu-file-{scheme}"));
+        app.tab_mut().folder.pick(12, Pick::Only);
+        let files = app.selected_files().into_iter().collect();
+        let (at, script) = (Point::new(600.0, 60.0), Some(Runnable::Script));
+        let _ = app.update(Message::MenuReady(app.menus, at, false, files, script));
+        render(&app, &format!("menu-script-{scheme}"));
         open_menu(&mut app, None, Point::new(700.0, 500.0));
         render(&app, &format!("menu-background-{scheme}"));
     }

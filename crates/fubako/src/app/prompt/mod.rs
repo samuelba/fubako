@@ -3,6 +3,7 @@
 pub mod compress;
 pub mod connect;
 pub mod kind;
+pub mod launch;
 pub mod open_with;
 pub mod properties;
 pub mod rename;
@@ -24,6 +25,7 @@ use super::{App, Message};
 use crate::storage::settings::Packing;
 use compress::Compress;
 use connect::Connect;
+use launch::Launch;
 use open_with::OpenWith;
 use properties::Properties;
 use rename::Rename;
@@ -34,6 +36,8 @@ pub enum Prompt {
     OpenWith(OpenWith),
     /// What to do with a file that can be run.
     Run(Box<Entry>),
+    /// Whether to trust a launcher.
+    Launch(Box<Launch>),
     Properties(Box<Properties>),
     /// The programs for a kind of file.
     Kind(kind::Programs),
@@ -69,6 +73,8 @@ pub enum Event {
     Run {
         in_terminal: bool,
     },
+    /// Trusts the launcher and starts its program.
+    Launch,
     /// Opens the file that could be run in its program instead.
     Show,
     Entry(Result<Box<Entry>, Error>),
@@ -105,6 +111,12 @@ impl App {
                 self.prompt = None;
                 return self.open_file(file);
             }
+            (Prompt::Launch(launch), Event::Show) => {
+                let file = launch.entry.destination().clone();
+                self.prompt = None;
+                return self.open_file(file);
+            }
+            (Prompt::Launch(_), Event::Launch) => return self.trust_and_launch(),
             (Prompt::Properties(_), Event::Submit) => self.prompt = None,
             (Prompt::Properties(properties), Event::ChangeUsual) => {
                 let Some((kind, files)) = properties.of_kind() else {
@@ -119,6 +131,10 @@ impl App {
             (Prompt::Kind(programs), event) => {
                 let task = programs.update(event);
                 return task.map(move |event| Message::Prompt(number, event));
+            }
+            (Prompt::Properties(properties), Event::CopySum) => {
+                let sum = properties.copy_sum();
+                return sum.map_or_else(Task::none, |sum| self.copy_text(sum));
             }
             (Prompt::Properties(properties), event) => {
                 let task = properties.update(event);
@@ -143,7 +159,7 @@ impl App {
             (Prompt::Settings(panel), Event::Submit) if panel.is_editing() => {
                 return self.change_setting(settings::Edit::ActionDone);
             }
-            (Prompt::Run(_) | Prompt::Rename(_) | Prompt::Settings(_), _) => {}
+            (Prompt::Run(_) | Prompt::Launch(_) | Prompt::Rename(_) | Prompt::Settings(_), _) => {}
         }
         Task::none()
     }
@@ -197,6 +213,7 @@ impl App {
             Prompt::Compress(compress) => compress.view(self.palette, send),
             Prompt::OpenWith(open) => open.view(self.palette, send),
             Prompt::Run(entry) => run::view(entry, self.palette, send),
+            Prompt::Launch(launch) => launch.view(self.palette, send),
             Prompt::Properties(properties) => properties.view(self, send),
             Prompt::Kind(programs) => programs.view(self.palette, send),
             Prompt::Rename(rename) => rename.view(self.palette, send),
@@ -258,6 +275,14 @@ impl App {
             return Task::none();
         };
         self.start_program(entry.destination(), in_terminal)
+    }
+
+    fn trust_and_launch(&mut self) -> Task<Message> {
+        let Some(Prompt::Launch(launch)) = self.prompt.take() else {
+            return Task::none();
+        };
+        let Launch { file, identity, .. } = *launch;
+        self.start_launcher(file, Some(identity))
     }
 
     /// The files a command is for: the selected ones, or the folder itself.

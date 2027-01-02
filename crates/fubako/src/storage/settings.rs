@@ -1,6 +1,6 @@
 //! What the user chose, kept in `~/.config/fubako/settings.ron`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use fubako_archive::{Codec, New};
@@ -35,12 +35,18 @@ pub struct Settings {
     pub sync: bool,
     /// Files have the icons of the desktop's theme in place of Fubako's.
     pub system_icons: bool,
+    /// The buttons that are left out of the toolbar.
+    pub hidden_tools: BTreeSet<Tool>,
     pub typing: Typing,
+    /// The path bar completes the names of files too, not only of folders.
+    pub complete_files: bool,
     pub terminal: Terminal,
     /// The kind of archive made last.
     pub packing: Packing,
     /// The user's own entries in the context menu.
     pub actions: Vec<Action>,
+    /// Fubako's entries that are left out of context menus.
+    pub hidden_entries: BTreeSet<MenuPart>,
     /// The keys of the commands that do not have the usual ones, by their names.
     pub shortcuts: BTreeMap<String, Vec<String>>,
     /// The addresses of the servers used last, without passwords.
@@ -65,16 +71,46 @@ impl Default for Settings {
             thumbnails: true,
             sync: true,
             system_icons: false,
+            hidden_tools: BTreeSet::new(),
             typing: Typing::default(),
+            complete_files: false,
             terminal: Terminal::default(),
             packing: Packing::default(),
             actions: Vec::new(),
+            hidden_entries: BTreeSet::new(),
             shortcuts: BTreeMap::new(),
             servers: Vec::new(),
             daily_look: true,
             skipped: None,
         }
     }
+}
+
+/// A button of the toolbar that can be left out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Tool {
+    Sidebar,
+    NewTab,
+    Terminal,
+    Search,
+    Icons,
+    List,
+    Panes,
+    Preview,
+}
+
+impl Tool {
+    /// In their order from left to right.
+    pub const ALL: [Self; 8] = [
+        Self::Sidebar,
+        Self::NewTab,
+        Self::Terminal,
+        Self::Search,
+        Self::Icons,
+        Self::List,
+        Self::Panes,
+        Self::Preview,
+    ];
 }
 
 /// The kinds of archives there are to choose from.
@@ -114,6 +150,60 @@ impl Packing {
     pub fn can_be_locked(self) -> bool {
         matches!(self, Self::Zip | Self::Seven)
     }
+}
+
+/// What can be left out of context menus. The entries that are always there are the basic ones, and
+/// those that only show where they are needed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum MenuPart {
+    Run,
+    RunInTerminal,
+    OpenInEditor,
+    NewTab,
+    OtherPane,
+    NewWindow,
+    OpenWith,
+    Terminal,
+    Root,
+    CopyPath,
+    Across,
+    SendTo,
+    Duplicate,
+    MakeLink,
+    Compress,
+    Syncthing,
+    Pin,
+    Favorite,
+    Bookmark,
+    View,
+    SortBy,
+}
+
+impl MenuPart {
+    /// In their order from top to bottom.
+    pub const ALL: [Self; 21] = [
+        Self::Run,
+        Self::RunInTerminal,
+        Self::OpenInEditor,
+        Self::NewTab,
+        Self::OtherPane,
+        Self::NewWindow,
+        Self::OpenWith,
+        Self::Terminal,
+        Self::Root,
+        Self::CopyPath,
+        Self::Across,
+        Self::SendTo,
+        Self::Duplicate,
+        Self::MakeLink,
+        Self::Compress,
+        Self::Syncthing,
+        Self::Pin,
+        Self::Favorite,
+        Self::Bookmark,
+        Self::View,
+        Self::SortBy,
+    ];
 }
 
 /// An entry of the context menu that starts a program.
@@ -274,7 +364,10 @@ mod tests {
     fn settings_round_trip() {
         let settings = Settings {
             appearance: Appearance::Light,
+            hidden_tools: BTreeSet::from([Tool::NewTab, Tool::Terminal]),
+            hidden_entries: BTreeSet::from([MenuPart::Root]),
             typing: Typing::Jump,
+            complete_files: true,
             packing: Packing::TarZst,
             actions: vec![Action {
                 name: "Resize".to_owned(),

@@ -43,6 +43,9 @@ pub enum Command {
     /// Copies the selected files to the folder in the other pane.
     CopyAcross,
     MoveAcross,
+    /// Asks for the folder to copy the selected files to.
+    CopyTo,
+    MoveTo,
     Show(Mode),
     Zoom(isize),
     ZoomReset,
@@ -50,6 +53,11 @@ pub enum Command {
     InvertSelection,
     Open,
     OpenInTab,
+    /// Runs the selected file.
+    Run,
+    RunInTerminal,
+    /// Opens the selected script as the text it is.
+    OpenInEditor,
     Bookmark,
     Copy,
     Cut,

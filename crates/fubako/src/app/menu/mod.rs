@@ -2,6 +2,7 @@
 //! and how they look are apart from each other, so that a window of their own can show them later.
 
 pub mod contents;
+pub mod parts;
 pub mod place;
 mod view;
 
@@ -16,6 +17,7 @@ use super::Message;
 use super::keys::Command;
 use super::keys::bindings::Bindings;
 use super::programs::Program;
+use crate::storage::settings::MenuPart;
 
 /// How long the pointer may cross other entries on its way into a submenu.
 pub const CROSSING: Duration = Duration::from_millis(180);
@@ -37,6 +39,8 @@ pub struct Entry {
     pub label: String,
     /// The command it stands for, if it is one.
     pub command: Option<Command>,
+    /// What it is among the entries that can be left out.
+    pub part: Option<MenuPart>,
     /// What stands beside the label: the keys that do the same.
     pub keys: String,
     pub does: Does,

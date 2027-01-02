@@ -22,8 +22,6 @@ use crate::storage::views::{GRID_ICONS, LIST_ICONS, Mode};
 
 /// With less than this beside the preview there is no room for the sidebar.
 const ROOM_FOR_SIDEBAR: f32 = 560.0;
-/// In a narrower window the buttons for what is rarely needed there are left to their keys.
-const ROOM_FOR_BUTTONS: f32 = 720.0;
 /// How much more it has to be with a second pane.
 const ROOM_FOR_PANE: f32 = 260.0;
 
@@ -88,7 +86,7 @@ impl App {
         });
         // It has a place also when it is not there, so that the files keep theirs.
         let notice = self.release_notice().unwrap_or_else(|| gap().into());
-        let toolbar = responsive(move |size| self.toolbar(size.width >= ROOM_FOR_BUTTONS));
+        let toolbar = responsive(move |size| self.toolbar(size.width));
         let toolbar = container(toolbar).height(pathbar::HEIGHT + 2.0 * space::S);
         let window = column![toolbar, self.line(), notice, body];
         let window = match self.choosing_bar() {
@@ -137,107 +135,14 @@ impl App {
             .into()
     }
 
-    /// A button for a command, whose keys it tells.
-    fn command_button(
-        &self,
-        icon: Icon,
-        label: &str,
-        active: bool,
-        command: Command,
-        possible: bool,
-    ) -> Element<'_, Message> {
-        let label = self.bindings.label(label, command);
-        let message = possible.then_some(Message::Command(command));
-        widget::icon_button(icon, label, self.palette, active, message)
+    pub(super) fn path_bar(&self) -> Element<'_, Message> {
+        // The first click turns the folders into text, so only the second finds a path.
+        let select = self.path.as_ref();
+        let select = select.map(|_| || Message::Path(pathbar::Event::SelectAll));
+        drops::double_click(self.path_or_search(), select)
     }
 
-    fn toolbar(&self, roomy: bool) -> Element<'_, Message> {
-        let tab = self.tab();
-        let mode = tab.folder.view.mode;
-        let up = tab.location().parent().is_some();
-        let searching = tab.search().is_some();
-        let search = if searching {
-            Message::SearchEnds
-        } else {
-            Message::Command(Command::Search)
-        };
-        let button = |icon, label, command, possible| {
-            self.command_button(icon, label, false, command, possible)
-        };
-        let whole = self.choosing.is_none();
-        row![
-            self.command_button(
-                Icon::Sidebar,
-                "Sidebar",
-                self.settings.sidebar,
-                Command::ToggleSidebar,
-                true
-            ),
-            button(
-                Icon::Back,
-                "Back",
-                Command::Back,
-                tab.can_go_back() || searching
-            ),
-            button(
-                Icon::Forward,
-                "Forward",
-                Command::Forward,
-                tab.can_go_forward()
-            ),
-            button(Icon::Up, "Up", Command::Up, up),
-            self.path_bar(),
-            (roomy && whole).then(|| button(Icon::Plus, "New tab", Command::NewTab, true)),
-            widget::icon_button(
-                Icon::Search,
-                self.bindings.label("Search", Command::Search),
-                self.palette,
-                searching,
-                Some(search)
-            ),
-            self.command_button(
-                Icon::Grid,
-                "Icons",
-                mode == Mode::Grid,
-                Command::Show(Mode::Grid),
-                true
-            ),
-            self.command_button(
-                Icon::List,
-                "List",
-                mode == Mode::List,
-                Command::Show(Mode::List),
-                true
-            ),
-            (roomy && whole).then(|| self.command_button(
-                Icon::DualPane,
-                "Second pane",
-                self.other.is_some(),
-                Command::TogglePanes,
-                true
-            )),
-            self.command_button(
-                Icon::Preview,
-                "Preview",
-                self.settings.preview,
-                Command::TogglePreview,
-                true
-            ),
-            widget::icon_button(
-                Icon::Menu,
-                self.bindings.label("Menu", Command::Menu),
-                self.palette,
-                false,
-                Some(Message::MainMenu)
-            ),
-        ]
-        .spacing(space::XS)
-        .padding(space::S)
-        .align_y(Alignment::Center)
-        .into()
-    }
-
-    fn path_bar(&self) -> Element<'_, Message> {
+    fn path_or_search(&self) -> Element<'_, Message> {
         if let Some(path) = &self.path {
             return pathbar::field(path, self.palette, Message::Path, Message::PathDone);
         }
@@ -263,7 +168,7 @@ impl App {
                     go: Message::Go,
                     open_tab: Message::OpenTab,
                     menu: Message::StepMenu,
-                    edit: Message::Command(Command::EditPath),
+                    edit: Message::PathPressed,
                 },
             )
         });
@@ -277,21 +182,11 @@ impl App {
     fn path_offers(&self) -> Option<Element<'_, Message>> {
         let path = self.path.as_ref()?;
         pathbar::offers(path, self.palette, Message::Path)?;
-        let buttons = |count: f32| space::S + count * (widget::CONTROL + space::XS);
         let offers = responsive(move |size| {
-            let more = if self.choosing.is_none() && size.width >= ROOM_FOR_BUTTONS {
-                2.0
-            } else {
-                0.0
-            };
-            let place = Padding {
-                top: space::S + pathbar::HEIGHT + 4.0,
-                left: buttons(4.0),
-                right: buttons(5.0 + more),
-                bottom: 0.0,
-            };
             let offers = pathbar::offers(path, self.palette, Message::Path);
-            container(offers).padding(place).into()
+            container(offers)
+                .padding(self.under_path(size.width))
+                .into()
         });
         Some(offers.into())
     }

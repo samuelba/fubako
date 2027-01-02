@@ -3,6 +3,7 @@
 mod shortcuts;
 mod view;
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use iced::Task;
@@ -14,12 +15,13 @@ use super::prompt::{Event, Prompt};
 use super::{App, Message, icons};
 use crate::desktop::default::{self, Folders};
 use crate::desktop::terminal::{Known, Terminal, Words};
-use crate::storage::settings::{Action, Appearance, For, Settings, Typing};
+use crate::storage::settings::{Action, Appearance, For, MenuPart, Settings, Tool, Typing};
 use crate::work;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
     Appearance,
+    Toolbar,
     Files,
     Shortcuts,
     Terminal,
@@ -33,7 +35,10 @@ pub enum Edit {
     Show(Section),
     Appearance(Appearance),
     SystemIcons(bool),
+    /// Whether the toolbar has this button.
+    Tool(Tool, bool),
     Typing(Typing),
+    CompleteFiles(bool),
     RememberViews(bool),
     Hidden(bool),
     Thumbnails(bool),
@@ -43,6 +48,8 @@ pub enum Edit {
     /// The user's own command for a terminal, as typed so far.
     Command(String),
     CommandDone,
+    /// Whether context menus have this part.
+    MenuPart(MenuPart, bool),
     /// Changes the action with this number, or makes a new one.
     Action(Option<usize>),
     ActionName(String),
@@ -120,6 +127,14 @@ impl Draft {
                 .map(str::to_owned)
                 .collect(),
         }
+    }
+}
+
+fn show<T: Ord>(hidden: &mut BTreeSet<T>, what: T, shown: bool) {
+    if shown {
+        hidden.remove(&what);
+    } else {
+        hidden.insert(what);
     }
 }
 
@@ -246,10 +261,19 @@ impl App {
                     return icons::load_theme();
                 }
             }
+            Edit::Tool(tool, shown) => {
+                self.settings
+                    .change(|it| show(&mut it.hidden_tools, tool, shown));
+            }
+            Edit::MenuPart(part, shown) => {
+                self.settings
+                    .change(|it| show(&mut it.hidden_entries, part, shown));
+            }
             Edit::Typing(typing) => {
                 self.end_typing();
                 self.settings.change(|it| it.typing = typing);
             }
+            Edit::CompleteFiles(on) => self.settings.change(|it| it.complete_files = on),
             Edit::RememberViews(on) => self.settings.change(|it| it.remember_views = on),
             Edit::Hidden(on) => {
                 if on != self.settings.show_hidden {
@@ -414,9 +438,10 @@ impl Panel {
 }
 
 #[cfg(test)]
-pub fn sections() -> [(Section, &'static str); 7] {
+pub fn sections() -> [(Section, &'static str); 8] {
     [
         (Section::Appearance, "appearance"),
+        (Section::Toolbar, "toolbar"),
         (Section::Files, "files"),
         (Section::Shortcuts, "shortcuts"),
         (Section::Terminal, "terminal"),

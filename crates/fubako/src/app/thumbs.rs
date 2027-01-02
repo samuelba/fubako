@@ -12,6 +12,7 @@ use gio::prelude::*;
 use iced::widget::image::Handle;
 use iced::{Rectangle, Task, window};
 
+use super::tab::{self, Tab};
 use super::{App, Message};
 use crate::work;
 
@@ -283,20 +284,27 @@ impl Thumbs {
     }
 }
 
+/// The files on screen, and the side of the largest icons they are shown with.
+pub(super) fn in_sight(tabs: &[Tab], current: usize, other: Option<tab::Id>) -> (Vec<&Entry>, f32) {
+    let (mut files, mut side) = (Vec::new(), 0.0_f32);
+    for tab in super::panes::shown(tabs, current, other) {
+        let geometry = tab.folder.geometry();
+        let visible = geometry.visible(tab.folder.scroll);
+        files.extend(visible.filter_map(|position| tab.folder.get(position)));
+        side = side.max(geometry.icon);
+    }
+    (files, side)
+}
+
 impl App {
     /// Fetches the pictures of the files on screen.
     pub(super) fn fetch_thumbs(&mut self) -> Task<Message> {
         if !self.settings.thumbnails {
             return Task::none();
         }
-        let shown: Vec<_> = super::panes::shown(&self.tabs, self.current, self.other).collect();
-        let side = shown.iter().map(|tab| tab.folder.geometry().icon);
-        let side = side.fold(0.0, f32::max);
-        let in_sight = shown.iter().flat_map(|tab| {
-            let visible = tab.folder.geometry().visible(tab.folder.scroll);
-            visible.filter_map(|position| tab.folder.get(position))
-        });
-        self.thumbs.fetch(in_sight, side).map(Message::Thumbs)
+        let (in_sight, side) = in_sight(&self.tabs, self.current, self.other);
+        let fetched = self.thumbs.fetch(in_sight.into_iter(), side);
+        fetched.map(Message::Thumbs)
     }
 
     pub(super) fn thumb(&self, entry: &Entry) -> Option<&Thumb> {

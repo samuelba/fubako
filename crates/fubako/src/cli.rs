@@ -29,6 +29,9 @@ pub struct Cli {
     /// Asks for files for another program, as its input says; for Fubako itself
     #[arg(long, hide = true, exclusive = true)]
     pub choose: bool,
+    /// Keeps what a closed window copied, as its input says; for Fubako itself
+    #[arg(long, hide = true, exclusive = true)]
+    pub hold_clipboard: bool,
     #[command(subcommand)]
     pub request: Option<Request>,
 }
