@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.5.0](https://github.com/samuelba/fubako/compare/v0.4.0...v0.5.0) (2027-01-02)
+
+
+### Features
+
+* choose the entries of the context menu ([e1199d1](https://github.com/samuelba/fubako/commit/e1199d14d4019e64d0488dee87140431fd432c17))
+* complete only folders in the path unless files are chosen in the settings ([3c645b2](https://github.com/samuelba/fubako/commit/3c645b20a5bbcd87a2366eb6b448e115c67beb72))
+* complete only folders in the path unless files are chosen in the settings ([d44c004](https://github.com/samuelba/fubako/commit/d44c0041bb9d37ed2e7c2b14a5cd1a7c03d898bb))
+* go on from the folder shown when the path bar is clicked ([4429654](https://github.com/samuelba/fubako/commit/4429654b53af40f55c7f56babf008fa0be9d7722))
+* open a terminal from the toolbar and choose its buttons ([7af8338](https://github.com/samuelba/fubako/commit/7af83381d05a27088dd7bd12ac147967d2d5333e))
+* run AppImages that are marked as executable without asking ([f4919d5](https://github.com/samuelba/fubako/commit/f4919d528e77a692f8a0389e24740cbfabe3b9ca))
+* run programs and copy or move files to a folder from the context menu ([c6b5b8e](https://github.com/samuelba/fubako/commit/c6b5b8e15bcf86dc8f85669d8d224918f6967d19))
+* show the icons of AppImages ([0971220](https://github.com/samuelba/fubako/commit/0971220f7bf9b6103a250cd686054d18b5a4d865))
+* start application launchers and show their names and icons ([6f6f3ce](https://github.com/samuelba/fubako/commit/6f6f3cef0ff18a62a59985698ff711f5ee1a2ce4))
+
+
+### Bug Fixes
+
+* keep what was copied after the window closes ([a4e1f22](https://github.com/samuelba/fubako/commit/a4e1f2235697448a8caf1254ba0221b2656d42fd))
+* start programs in a session of their own ([0b3a380](https://github.com/samuelba/fubako/commit/0b3a380106c6931d9ceb1d25f0c5c44bfd44bd76))
+
 ## [0.4.0](https://github.com/samuelba/fubako/compare/v0.3.0...v0.4.0) (2027-01-01)
 
 
